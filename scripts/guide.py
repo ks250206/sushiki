@@ -1,5 +1,7 @@
 """Turn the tested example and actual public signatures into static guide HTML."""
 import html
+import subprocess
+import tempfile
 import re
 from pathlib import Path
 
@@ -30,3 +32,14 @@ for anchor in re.findall(r'href="#([^"]+)"', page):
     assert page.count(f'id="{anchor}"') == 1, anchor
 assert '@@' not in page
 Path('docs/index.html').write_text(page, encoding='utf8')
+
+# Execute each Shiki fragment in its own scope against the local package.
+snippets = [html.unescape(s) for s in re.findall(r'<pre>(let .*?)</pre>',page,re.S)]
+assert len(snippets) == 5
+with tempfile.TemporaryDirectory(dir='validation') as directory:
+    root = Path(directory)
+    (root/'src').mkdir()
+    (root/'shiki.toml').write_text(read('examples/guide/shiki.toml'))
+    functions = [f'@test fn case_{i}() {{\n{s}\n}}' for i,s in enumerate(snippets)]
+    (root/'src/lib.shiki').write_text('import sushiki as s\n'+'\n'.join(functions))
+    subprocess.run(['shiki','test','--frontend','stage0'],cwd=root,check=True)
