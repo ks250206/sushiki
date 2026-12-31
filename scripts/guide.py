@@ -11,7 +11,8 @@ def read(path):
 lib = read('src/lib.shiki')
 exports = re.findall(r'pub import (\w+)\.\{([^}]+)\}', lib)
 groups = dict(expr="式の構築と評価",syntax="入力と表示",poly="多項式と求解",
-              calculus="微積分と解析",matrix="行列",proof="証明と再検査")
+              calculus="微積分と解析",matrix="行列",proof="証明探索と帰納法", context="仮定と条件付き簡約", evidence="命題・記録・再検査",
+              series="局所級数", roots="実根の分離と符号表")
 sections = []
 for module, heading in groups.items():
     names = dict(exports)[module].split(', ')
@@ -35,7 +36,8 @@ Path('docs/index.html').write_text(page, encoding='utf8')
 
 # Execute each Shiki fragment in its own scope against the local package.
 snippets = [html.unescape(s) for s in re.findall(r'<pre>(let .*?)</pre>',page,re.S)]
-assert len(snippets) == 5
+assert len(snippets) >= 8
+assert set(groups) == set(dict(exports))
 with tempfile.TemporaryDirectory(dir='validation') as directory:
     root = Path(directory)
     (root/'src').mkdir()

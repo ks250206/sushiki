@@ -6,3 +6,4 @@
 /scripts/node_modules/
 /docs/katex/
 /docs/index.html
+__pycache__/

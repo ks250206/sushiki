@@ -1,3 +1,4 @@
+import linear_bounds
 import bounds
 // Independent polynomial identity check by interpolation over Q.
 // For each variable with degree bound d, specialize at 0,...,d.
@@ -18,7 +19,7 @@ fn bound(e: Expr, x0: String) -> Result[(Int, Array[String]), String] {
     Expr.Mul(a, b) => {
       let (d, v) = bound(a, x0)?
       let (k, w) = bound(b, x0)?
-      if bounds.degree_sum(d, k) < 0 {
+      if linear_bounds.degree_sum(d, k) < 0 {
         return Err("degree limit")
       }
       Ok((d + k, v.concat(w)))

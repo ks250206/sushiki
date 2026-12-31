@@ -1,7 +1,7 @@
 pub import series.{Series, series}
 import expr
 pub import context.{Given, validate, refine}
-pub import roots.{Root, Isolation, SignChart, isolate, sign_chart}
+pub import roots.{SolutionSet, solve_set, Root, Isolation, SignChart, isolate, sign_chart}
 pub import matrix.{rref, rank, charpoly, det, inverse, matmul, linear_solve, eigenvalues}
 pub import calculus.{Transform, laplace_with_domain, Limit, limit_side, limit_infinity, diff_n, definite_q, diff, integrate, definite, taylor, limit, ode_linear, laplace, gradient, divergence, curl, bisect}
 pub import evidence.{Goal, Proof, Verdict, Status, verify, save_proof, load_proof}
@@ -244,4 +244,21 @@ fn read(t: String) -> Expr { parse(t).unwrap() }
   assert laplace_with_domain(read("exp(3*t)+sin(t)"), "t", "s").unwrap().abscissa == expr.q(3)
   assert solve(read("x^4-5*x^2+6"), "x").unwrap().len() == 4
   assert expand(factor(read("x^4-5*x^2+6"), "x").unwrap()).unwrap() == simplify(read("x^4-5*x^2+6"))
+}
+@test fn solution_domains() {
+  assert solve_set(read("x/x-1"), "x").unwrap() == SolutionSet.AllWhereNonzero(symbol("x"))
+  assert solve_set(read("(x^2-1)/(x^2+x)-2"), "x").unwrap() == SolutionSet.Empty
+  assert solve_set(read("x^2-1"), "x").unwrap() == SolutionSet.Explicit([int(-1), int(1)])
+  let u = read("x^3-2")
+  assert solve_set(u, "x").unwrap() == SolutionSet.Algebraic(isolate(u, "x").unwrap())
+  assert solve_set(read("sin(x)"), "x").is_err()
+}
+
+@test fn expression_operators() {
+  let x = symbol("x")
+  assert (x + 1) * (x - 1) == read("(x+1)*(x-1)")
+  assert 2 * x + 1 == read("2*x+1")
+  assert 1 / x == read("1/x")
+  assert -x / 2 == read("-x/2")
+  assert x / x != int(1)
 }

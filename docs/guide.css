@@ -497,3 +497,58 @@ footer {
     gap: 6px;
   }
 }
+textarea {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  font: 16px/1.6 var(--mono);
+  background: white;
+  color: inherit;
+  resize: vertical;
+  min-height: 44px;
+  padding: 8px 12px;
+  margin-top: 4px;
+  border-radius: 5px;
+  border: 1px solid #c5d1c6;
+}
+[hidden] {
+  display: none !important;
+}
+#stop {
+  min-width: 66px;
+  height: 45px;
+  margin-top: 5px;
+}
+#records {
+  border-top: 1px solid var(--line);
+  margin-top: 24px;
+  padding-top: 12px;
+}
+#records button {
+  margin: 2px 6px 4px 0;
+}
+#records small {
+  display: block;
+}
+button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.paper pre {
+  max-height: 350px;
+  overflow: auto;
+}
+#math {
+  overflow: auto;
+}
+#custom small {
+  font-weight: 400;
+}
+#mode {
+  text-overflow: ellipsis;
+}
+@media (max-width: 490px) {
+  .row:has(#hyp:not([hidden])) {
+    display: block;
+  }
+}

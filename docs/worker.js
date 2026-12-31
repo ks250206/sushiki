@@ -1,10 +1,10 @@
-import { calculate } from "./engine.mjs";
+import { evaluate } from "./engine.mjs";
 self.onmessage = ({ data }) => {
   try {
-    self.postMessage(calculate(...data));
+    self.postMessage(evaluate(...data));
   } catch {
     self.postMessage(
-      "エラー\n計算の上限を超えました。式を短くしてみてください。",
+      "エラー\n処理できません。入力と計算量の上限を確認してください。",
     );
   }
 };

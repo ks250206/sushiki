@@ -1,0 +1,15 @@
+// Sum of the exponents in a product, with a checked ceiling.
+pub fn degree_sum(a: Int, b: Int) -> Int
+  requires a >= 0 && a <= 4096
+  requires b >= 0 && b <= 4096
+  ensures result == -1 || (result == a + b && result <= 4096)
+  ensures (result == -1) == (a + b > 4096)
+{
+  if a + b > 4096 { -1 } else { a + b }
+}
+
+pub fn prior(index: Int, step: Int) -> Bool
+  ensures result == (index >= 0 && index < step)
+{
+  index >= 0 && index < step
+}

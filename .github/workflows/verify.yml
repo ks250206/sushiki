@@ -11,10 +11,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
       - name: Install Shiki 0.14.3
@@ -25,9 +25,10 @@ jobs:
           echo "e2082277c045bcc45dc8e8f962166479e806009669a1e4b276796da3272549c4  $name.zip" | sha256sum -c -
           unzip -q "$name.zip"
           echo "$RUNNER_TEMP/$name" >> "$GITHUB_PATH"
-      - run: python3 -m pip install sympy==1.14.0 z3-solver==4.15.4.0
+      - run: python3 -m pip install sympy==1.14.0 z3-solver==4.15.4.0 wasmtime==51.0.0
       - run: bash scripts/verify.sh
       - run: bash scripts/guide.sh
+      - run: ulimit -s 65536 && python3 scripts/targets.py
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         with:

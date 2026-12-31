@@ -119,3 +119,32 @@ pub fn has_zero(p: Array[Rational], a: Rational, b: Rational) -> Result[Bool, St
   let seq = chain(p)
   Ok(changes(seq, a) != changes(seq, b))
 }
+
+// The original denominator remains attached even for identities. An
+// Algebraic result is complete over R, while an Err is inconclusive.
+pub enum SolutionSet {
+  Empty,
+  AllWhereNonzero(Expr),
+  Explicit(Array[Expr]),
+  Algebraic(Isolation),
+}
+pub fn solve_set(e: Expr, x: String) -> Result[SolutionSet, String] {
+  let (a, b) = poly.fraction(e)
+  if coefficients(b, x)? == [q(0)] {
+    return Ok(Empty)
+  }
+  if coefficients(a, x)? == [q(0)] {
+    return Ok(AllWhereNonzero(b))
+  }
+  if let Ok(rs) = poly.solve(e, x) {
+    if rs.is_empty() {
+      return Ok(Empty)
+    }
+    return Ok(Explicit(rs))
+  }
+  let result = isolate(e, x)?
+  if result.roots.is_empty() {
+    return Ok(Empty)
+  }
+  Ok(Algebraic(result))
+}

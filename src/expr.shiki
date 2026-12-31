@@ -185,3 +185,57 @@ pub fn substitute(e: Expr, bindings: Array[(String, Expr)]) -> Expr {
     Call(f, a) => call(f, substitute(a, bindings)),
   }
 }
+
+// Use the same domain-aware constructors for operator syntax.
+impl Add for Expr {
+  type Output = Expr
+  fn add(self: Self, other: Expr) -> Expr { add(self, other) }
+}
+impl Add[Int] for Expr {
+  type Output = Expr
+  fn add(self: Self, other: Int) -> Expr { add(self, int(other)) }
+}
+impl Add[Expr] for Int {
+  type Output = Expr
+  fn add(self: Self, other: Expr) -> Expr { add(int(self), other) }
+}
+impl Sub for Expr {
+  type Output = Expr
+  fn sub(self: Self, other: Expr) -> Expr { sub(self, other) }
+}
+impl Sub[Int] for Expr {
+  type Output = Expr
+  fn sub(self: Self, other: Int) -> Expr { sub(self, int(other)) }
+}
+impl Sub[Expr] for Int {
+  type Output = Expr
+  fn sub(self: Self, other: Expr) -> Expr { sub(int(self), other) }
+}
+impl Mul for Expr {
+  type Output = Expr
+  fn mul(self: Self, other: Expr) -> Expr { mul(self, other) }
+}
+impl Mul[Int] for Expr {
+  type Output = Expr
+  fn mul(self: Self, other: Int) -> Expr { mul(self, int(other)) }
+}
+impl Mul[Expr] for Int {
+  type Output = Expr
+  fn mul(self: Self, other: Expr) -> Expr { mul(int(self), other) }
+}
+impl Div for Expr {
+  type Output = Expr
+  fn div(self: Self, other: Expr) -> Expr { div(self, other) }
+}
+impl Div[Int] for Expr {
+  type Output = Expr
+  fn div(self: Self, other: Int) -> Expr { div(self, int(other)) }
+}
+impl Div[Expr] for Int {
+  type Output = Expr
+  fn div(self: Self, other: Expr) -> Expr { div(int(self), other) }
+}
+impl Neg for Expr {
+  type Output = Expr
+  fn neg(self: Self) -> Expr { neg(self) }
+}

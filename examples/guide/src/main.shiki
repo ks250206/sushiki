@@ -1,7 +1,8 @@
 import sushiki as s
 
 fn main() effects { Console } {
-  let a = s.parse("(x + 1)^3").unwrap()
+  let x = s.symbol("x")
+  let a = s.pow(x + 1, 3)
   let b = s.parse("x^3 + 3*x^2 + 3*x + 1").unwrap()
   println(s.show(s.expand(a).unwrap()))
   println(s.show(s.diff(a, "x").unwrap()))

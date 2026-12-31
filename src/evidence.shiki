@@ -1,3 +1,4 @@
+import linear_bounds
 import expr
 // Small, deterministic rule checker. No search, sampling or calls to proof.shiki.
 import expr.{Expr, int, q, sub, mul, add, subs, symbol, total}
@@ -5,7 +6,6 @@ import context.{Given, domain, accepts, validate, nonnegative, nonpositive, vari
 import context
 import poly
 import roots
-import bounds
 import syntax.{show}
 import checker.{interpolate, at}
 import std.exact
@@ -282,7 +282,7 @@ pub fn verify(g: Goal, p: Proof) -> Status {
   if validate(g.given).is_err() || p.target != target(g) {
     return Invalid
   }
-  for i in 0..<p.refs.len() { if i > 0 && !bounds.prior(p.refs[i], i) {
+  for i in 0..<p.refs.len() { if i > 0 && !linear_bounds.prior(p.refs[i], i) {
     return Invalid
   }
   }

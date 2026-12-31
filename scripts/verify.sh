@@ -7,6 +7,7 @@ shiki fmt --check examples
 shiki fmt --check validation
 shiki test
 shiki prove src/bounds.shiki
+shiki prove src/linear_bounds.shiki --proof-terms --trust checked
 (cd validation/property && shiki lock && shiki test --frontend stage0)
 shiki run examples/guide --frontend stage0
 mkdir -p docs

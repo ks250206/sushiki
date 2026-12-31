@@ -15,6 +15,23 @@ for f in (sp.sin(x), sp.cos(x), sp.exp(x)):
     cases.append(("series", str(f), f.series(x, 0, 6).removeO()))
     cases.append(("diff", str(f*x**2).replace("**", "^"), sp.diff(f*x**2, x)))
 
+for k in range(1, 21):
+    f = (x+k)*(x-1)*(x-2)
+    expanded = sp.expand(f)
+    matrix = sp.Matrix([[k, 1], [1, 2]])
+    cases.extend([
+        ('expand', f'(x+{k})*(x-1)*(x-2)', expanded),
+        ('factor', str(expanded).replace('**','^'), expanded),
+        ('solve', str(expanded).replace('**','^'), sp.solveset(f, x, domain=sp.S.Reals)),
+        ('diff', f'sin({k}*x)*x^2', sp.diff(sp.sin(k*x)*x**2,x)),
+        ('integrate', f'x*exp({k}*x)', sp.integrate(x*sp.exp(k*x), x)),
+        ('cancel', f'(x^2-{k*k})/(x^2+{k}*x)', sp.cancel((x**2-k*k)/(x**2+k*x))),
+        ('det', f'{k},1;1,2',matrix.det()),
+        ('charpoly', f'{k},1;1,2',matrix.charpoly().as_expr().subs(matrix.charpoly().gen, x)),
+        ('series', f'exp({k}*x)', sp.exp(k*x).series(x,0,6).removeO()),
+    ])
+z = sp.Symbol('z',real=True)
+cases.extend([('expand','(x+y+z)^15',sp.expand((x+y+z)**15)),('expand','(x+1)^100',sp.expand((x+1)**100))])
 js = """
 import {calculate} from './docs/engine.mjs'
 const cases = JSON.parse(process.argv[1])
@@ -24,6 +41,20 @@ outputs = json.loads(subprocess.check_output([
     'node', '--input-type=module', '-e', js,
     json.dumps([(mode, f) for mode, f, _ in cases])]))
 for (mode, source, expected), value in zip(cases, outputs, strict=True):
-    result = sp.sympify(value.replace('^', '**'), locals={'x': x, 'y': y})
+    assert value != 'エラー', (mode,source)
+    if mode == 'solve':
+        roots = [sp.Rational(r) for r in value.removeprefix('x = ').split(', ')]
+        assert len(roots) == len(expected) and sp.FiniteSet(*roots) == expected, (source, roots)
+        continue
+    result = sp.sympify(value.replace('^', '**'), locals={'x': x, 'y': y, 'z': z})
+    if mode == 'factor':
+        assert not result.is_Add and result.is_Mul, (source, value)
+        assert all(sp.degree(t,x) <= 1 for t in sp.Mul.make_args(result)), value
+    if mode == 'integrate':
+        assert sp.simplify(sp.diff(result, x)-sp.diff(expected, x)) == 0
+    if mode == 'cancel':
+        assert sp.degree(sp.fraction(result)[1],x)==1, (source, result)
+    if mode == 'expand':
+        assert sp.expand(result) == result and len(result.as_ordered_terms())==len(sp.expand(expected).as_ordered_terms()), value
     assert sp.simplify(result - expected) == 0, (mode, source, result, expected)
 print(f"{len(cases)} SymPy comparisons passed")

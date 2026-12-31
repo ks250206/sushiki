@@ -1,53 +1,163 @@
 import sushiki as s
+import std.exact
 
-fn compute(mode: String, left: String, right: String, assumption: String) -> Result[String, String] {
+fn assumptions(raw: String) -> Result[s.Given, String] {
+  let mut items: Array[s.Given] = []
+  for piece in raw.split(",") {
+    let w = piece.trim().replace(" ", "")
+    if w == "" || w == "real" { continue }
+    if w == "positive" { items = items.push(s.Given.Nonnegative("x"))
+      continue
+    }
+    if w == "nonzero" { items = items.push(s.Given.Nonzero("x"))
+      continue
+    }
+    if let Some((x, t)) = w.split_once("!=") {
+      items = items.push(s.Given.Exclude(x, exact.rational(t)?))
+    } else if let Some((x, t)) = w.split_once(":") {
+      if let Some((a, b)) = t.split_once("..") {
+        items = items.push(s.Given.Interval(x, exact.rational(a)?, exact.rational(b)?))
+      } else {
+        let fact = match t {
+          "int" => s.Given.Integer(x), "nat" => s.Given.Natural(x), "rat" => s.Given.RationalValue(x),
+          _ => return Err("use x:int, x:nat, x:rat or x:0..1"),
+        }
+        items = items.push(fact)
+      }
+    } else if let Some(x) = w.strip_suffix(">=0") { items = items.push(s.Given.Nonnegative(x)) }
+    else if let Some(x) = w.strip_suffix("<=0") { items = items.push(s.Given.Nonpositive(x)) }
+    else if let Some(x) = w.strip_suffix(">0") { items = items.push(s.Given.Positive(x)) }
+    else if let Some(x) = w.strip_suffix("<0") { items = items.push(s.Given.Negative(x)) }
+    else {
+      return Err("unsupported assumption: " + w)
+    }
+  }
+  let h = s.Given.All(items)
+  let _ = s.validate(h)?
+  Ok(h)
+}
+
+fn evidence(mode: String, a: s.Expr, b: s.Expr, raw: String, data: String) -> Result[String, String] {
+  let kind = if mode == "prove" { "eq" } else { mode }
+  let h = if kind == "sum" { s.Given.Real } else { assumptions(raw)? }
+  let start = if kind == "sum" && raw != "real" && raw != "" { raw.to_int().ok_or("expected integer start")? } else { 1 }
+  let g = s.Goal { lhs: a, rhs: b, kind, given: h, start, .. }
+  let p = if data == "" { s.prove(g, 128)? } else { s.load_proof(data)? }
+  if p.verdict == s.Verdict.Unknown && data == "" {
+    return Ok("判定不能\n" + p.steps.join("\n"))
+  }
+  let status = s.verify(g, p)
+  if status != s.Status.Valid {
+    return Err(match status {
+      s.Status.BudgetExceeded => "再検査の計算上限に達しました",
+      s.Status.Unsupported => "未対応の版または規則です",
+      _ => "入力した命題・仮定と証明記録が一致しません",
+    })
+  }
+  let title = match p.verdict {
+    s.Verdict.Proved => "証明成立", s.Verdict.Disproved => "反例あり",
+    s.Verdict.Conditional => "条件付き", s.Verdict.Unknown => "判定不能",
+  }
+  let mut lines = [title, "再検査に成功"]
+  for i in 0..<p.steps.len() { lines = lines.push((i + 1).to_string() + ". " + p.steps[i]) }
+  Ok(lines.join("\n") + "\n@@proof@@\n" + s.save_proof(p)?)
+}
+
+fn display(e: s.Expr) -> String { s.show(e) + "\n" + s.latex(e) }
+fn matrix(mode: String, raw: String) -> Result[String, String] {
+  let mut m: Array[Array[s.Expr]] = []
+  for line in raw.replace(";", "\n").split("\n") {
+    if line.trim() == "" { continue }
+    let mut row: Array[s.Expr] = []
+    for cell in line.split(",") { row = row.push(s.parse(cell)?) }
+    m = m.push(row)
+  }
+  if mode == "det" {
+    return Ok(display(s.det(m)?))
+  }
+  if mode == "charpoly" {
+    return Ok(display(s.charpoly(m, "x")?))
+  }
+  if mode == "rank" {
+    return Ok(s.rank(m)?.to_string())
+  }
+  let rows = if mode == "rref" { s.rref(m)? } else { s.inverse(m)? }
+  let mut lines: Array[String] = []
+  let mut tex: Array[String] = []
+  for row in rows {
+    let mut cells: Array[String] = []
+    let mut math: Array[String] = []
+    for u in row {
+      cells = cells.push(s.show(u))
+      math = math.push(s.latex(u))
+    }
+    lines = lines.push(cells.join(", "))
+    tex = tex.push(math.join(" & "))
+  }
+  Ok(lines.join("; ") + "\n\\begin{pmatrix}" + tex.join("\\\\") + "\\end{pmatrix}")
+}
+fn compute(mode: String, left: String, right: String, raw: String, data: String) -> Result[String, String] {
+  if ["det", "inverse", "charpoly", "rref", "rank"].contains(mode) {
+    return matrix(mode, left)
+  }
   let a = s.parse(left)?
-  if mode == "prove" || mode == "ge" || mode == "sum" {
-    let b = s.parse(right)?
-    let h = match assumption {
-      "positive" => s.Given.Nonnegative("x"),
-      "nonzero" => s.Given.Nonzero("x"),
-      _ => s.Given.Real,
-    }
-    let p = match mode {
-      "ge" => s.prove_ge(a, b, h),
-      "sum" => s.prove_sum(a, b, "n"),
-      _ => s.prove_under(a, b, h),
-    }
-    let status = match p.verdict {
-      s.Verdict.Proved => "証明成立",
-      s.Verdict.Disproved => "反例あり",
-      s.Verdict.Conditional => "条件付き",
-      s.Verdict.Unknown => "判定不能",
-    }
-    let mut lines = [status]
-    if mode == "prove" && p.verdict == s.Verdict.Proved {
-      lines = lines.push(if s.check(a, b, h, p) { "再検査に成功" } else { "再検査の対象外または上限超過" })
-    }
-    return Ok(lines.concat(p.steps).join("\n"))
+  if ["prove", "ge", "sum"].contains(mode) {
+    return evidence(mode, a, s.parse(right)?, raw, data)
   }
   if mode == "solve" {
-    let roots = s.solve(a, "x")?
+    let rs = match s.solve_set(a, "x")? {
+      s.SolutionSet.Empty => return Ok("実数解なし"),
+      s.SolutionSet.AllWhereNonzero(d) => return Ok(if d == s.int(1) { "すべての実数" } else { "すべての実数（" + s.show(d) + " ≠ 0）" }),
+      s.SolutionSet.Algebraic(result) => {
+        let mut lines = ["実根の分離区間"]
+        for r in result.roots { lines = lines.push(r.lo.format() + " < x < " + r.hi.format() + "  重複度 " + r.multiplicity.to_string()) }
+        return Ok(lines.join("\n"))
+      },
+      s.SolutionSet.Explicit(roots) => roots,
+    }
     let mut vals: Array[String] = []
-    for root in roots { vals = vals.push(s.show(root)) }
+    for r in rs { vals = vals.push(s.show(r)) }
     if vals.is_empty() {
       return Ok("実数解なし")
     }
     return Ok("x = " + vals.join(", "))
   }
+  if mode == "cancel" || mode == "apart" {
+    let r = if mode == "cancel" { s.cancel(a, "x")? } else { s.apart(a, "x")? }
+    return Ok(s.show(r.value) + "\n" + s.latex(r.value) + "\\quad (" + s.latex(r.nonzero) + " \\ne 0)")
+  }
+  if mode == "isolate" || mode == "sign" {
+    let mut lines: Array[String] = []
+    let r = s.isolate(a, "x")?
+    for root in r.roots {
+      lines = lines.push(root.lo.format() + " < x < " + root.hi.format() + "  重複度 " + root.multiplicity.to_string())
+    }
+    if mode == "sign" {
+      let chart = s.sign_chart(a, "x")?
+      let mut signs: Array[String] = []
+      for i in chart.signs { signs = signs.push(i.to_string()) }
+      lines = lines.push("左からの符号  " + signs.join(" | "))
+    }
+    if lines.is_empty() {
+      return Ok("実数解なし")
+    }
+    return Ok(lines.join("\n"))
+  }
   let value = match mode {
     "diff" => s.diff(a, "x")?,
     "integrate" => s.integrate(a, "x")?,
     "factor" => s.factor(a, "x")?,
-    "series" => s.taylor(a, "x", 0, 5)?,
-    "simplify" => s.simplify(a),
-    _ => s.expand(a)?,
+    "series" => s.taylor(a, "x", 0, if right == "" { 5 } else { right.to_int().ok_or("order")? })?,
+    "limit" => s.limit(a, "x", right.to_int().ok_or("integer point")?)?,
+    "simplify" => s.simplify(s.refine(a, assumptions(raw)?)),
+    "expand" => s.expand(a)?,
+    _ => return Err("unknown mode"),
   }
-  Ok(s.show(value) + "\n" + s.latex(value))
+  Ok(display(value))
 }
-
+pub fn evaluate(mode: String, left: String, right: String, raw: String, data: String) -> String {
+  match compute(mode, left, right, raw, data) { Ok(v) => v, Err(e) => "エラー\n" + e }
+}
 pub fn calculate(mode: String, left: String, right: String, assumption: String) -> String {
-  match compute(mode, left, right, assumption) {
-    Ok(v) => v, Err(msg) => "エラー\n" + msg,
-  }
+  evaluate(mode, left, right, assumption, "")
 }

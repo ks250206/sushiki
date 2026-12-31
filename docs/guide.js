@@ -1,92 +1,197 @@
 const el = (id) => document.getElementById(id);
-const form = el("calc");
+const matrix = "2, 1, 0\n1, 2, 1\n0, 1, 2";
 const examples = {
   expand: ["(x + 1)^3"],
   simplify: ["sin(x)^2 + cos(x)^2"],
-  factor: ["x^2 - 5*x + 6"],
+  factor: ["x^3 - 6*x^2 + 11*x - 6"],
   solve: ["x^2 - 5*x + 6"],
   diff: ["x^2*sin(x)"],
   integrate: ["3*x^2 + 2*x"],
-  series: ["exp(x)"],
+  series: ["exp(x)", "5"],
   prove: ["(x + y)^2", "x^2 + 2*x*y + y^2"],
-  ge: ["(x - y)^2", "0"],
+  ge: ["x^2 + 2*x + 1", "0"],
   sum: ["n", "n*(n + 1)/2"],
+  limit: ["(1-cos(x))/x^2", "0"],
+  cancel: ["(x^2-1)/(x^2+x)"],
+  apart: ["1/(x^2-1)"],
+  isolate: ["x^3 - 2"],
+  sign: ["(x^2-2)^2*(x-3)"],
+  det: [matrix],
+  inverse: [matrix],
+  rank: [matrix],
+  charpoly: [matrix],
+  rref: ["1,2,3\n2,4,6"],
 };
-const mode = el("mode"),
+const form = el("calc"),
+  mode = el("mode"),
   left = el("left"),
   right = el("right"),
   given = el("given");
 const output = el("output"),
-  math = el("math");
-let worker, timer;
+  math = el("math"),
+  save = el("save"),
+  file = el("file");
+const isProof = () => ["prove", "ge", "sum"].includes(mode.value);
+let worker, timer, certificate;
+function reset() {
+  worker?.terminate();
+  worker = undefined;
+  clearTimeout(timer);
+  certificate = null;
+  save.disabled = true;
+  el("stop").hidden = true;
+  math.replaceChildren();
+}
 function select(op, args = examples[op]) {
   mode.value = op;
   left.value = args[0];
   right.value = args[1] ?? "";
   given.value = args[2] ?? "real";
-  el("rhs").hidden = !args[1];
-  el("hyp").hidden = !["prove", "ge"].includes(op);
-  el("lhs-label").textContent =
-    op === "sum" ? "各項 f(n) （1 から n まで）" : args[1] ? "左辺" : "数式";
+  el("from").hidden = op !== "sum";
+  el("startAt").value = "1";
+  el("rhs").hidden = args[1] === undefined;
+  right.required = !el("rhs").hidden;
+  el("hyp").hidden = !["prove", "ge", "simplify"].includes(op);
+  el("records").hidden = !isProof();
+  const mat = ["det", "rank", "inverse", "rref", "charpoly"].includes(op);
+  left.rows = mat ? 3 : 1;
+  el("lhs-label").textContent = mat
+    ? "行列（列はカンマ、行は改行で区切る）"
+    : op === "sum"
+      ? "各項 f(n)"
+      : isProof()
+        ? "左辺"
+        : "数式";
   el("rhs-label").textContent =
-    op === "sum"
-      ? "和の候補 F(n)"
-      : op === "ge"
-        ? "右辺 （左辺 ≧ 右辺）"
-        : "右辺";
+    {
+      sum: "和の候補 F(n)",
+      ge: "右辺（左辺 ≧ 右辺）",
+      series: "次数（0〜64）",
+      limit: "x が近づく整数",
+    }[op] ?? "右辺";
   run();
 }
-function run() {
-  worker?.terminate();
-  clearTimeout(timer);
-  math.replaceChildren();
-  output.textContent = "計算中…";
+function run(data = "") {
+  reset();
   const op = mode.value;
-  const finish = (text) => {
-    clearTimeout(timer);
-    worker.terminate();
-    const lines = text.split("\n");
-    if (
+  el("custom").hidden = given.value !== "custom";
+  const h =
+    op === "sum"
+      ? el("startAt").value
+      : given.value === "custom"
+        ? el("facts").value
+        : given.value;
+  const inputs = [op, left.value, right.value, h];
+  el("stop").hidden = false;
+  output.textContent = "計算中…";
+  const current = new Worker("./worker.js", { type: "module" });
+  worker = current;
+  function finish(text) {
+    if (current !== worker) return;
+    reset();
+    const [message, record] = text.split("\n@@proof@@\n");
+    if (record) {
+      certificate = JSON.stringify(
+        { format: "sushiki/2", inputs, proof: JSON.parse(record) },
+        null,
+        2,
+      );
+      save.disabled = false;
+    }
+    const lines = message.split("\n");
+    const canRender =
       lines.length === 2 &&
       lines[0] !== "エラー" &&
-      !["prove", "ge", "sum"].includes(op) &&
-      window.katex
-    ) {
+      !isProof() &&
+      !["sign", "isolate", "solve"].includes(op);
+    if (canRender && window.katex && lines[1].length < 12000) {
       katex.render(lines[1], math, {
         throwOnError: false,
         displayMode: true,
         trust: false,
       });
-      output.textContent = lines[0];
-    } else output.textContent = text;
-  };
-  worker = new Worker("./worker.js", { type: "module" });
-  worker.onmessage = ({ data }) => finish(data);
-  worker.onerror = () =>
-    finish("読み込みに失敗しました。ページを再読み込みしてください。");
+    }
+    output.textContent = canRender ? lines[0] : message;
+  }
+  current.onmessage = (e) => finish(e.data);
+  current.onerror = () =>
+    finish("エラー\n計算エンジンを読み込めませんでした。");
   timer = setTimeout(
-    () => finish("計算時間が上限に達しました。式を短くしてください。"),
-    5000,
+    () =>
+      finish(
+        "エラー\nブラウザの上限（15 秒）に達しました。式を短くして再試行してください。",
+      ),
+    15000,
   );
-  worker.postMessage([op, left.value, right.value, given.value]);
+  current.postMessage([...inputs, data]);
 }
+el("stop").onclick = () => {
+  reset();
+  output.textContent = "計算を中止しました。";
+};
 form.onsubmit = (e) => {
   e.preventDefault();
   run();
 };
+form.oninput = () => {
+  reset();
+  output.textContent = "実行すると結果が表示されます。";
+};
 mode.onchange = () => select(mode.value);
-given.onchange = run;
-document.querySelectorAll("[data-op]").forEach(
-  (b) =>
-    (b.onclick = () => {
-      select(
-        b.dataset.op,
-        b.dataset.lhs
-          ? [b.dataset.lhs, b.dataset.rhs, b.dataset.given]
-          : undefined,
-      );
-    }),
-);
+given.onchange = () => run();
+save.onclick = () => {
+  if (!certificate) return;
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(
+    new Blob([certificate], { type: "application/json" }),
+  );
+  a.download = "sushiki-proof.json";
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+};
+el("open").onclick = () => file.click();
+file.onchange = async () => {
+  const item = file.files[0];
+  file.value = "";
+  if (!item) return;
+  reset();
+  try {
+    if (item.size > 1_000_000) throw Error();
+    const doc = JSON.parse(await item.text());
+    const h =
+      mode.value === "sum"
+        ? el("startAt").value
+        : given.value === "custom"
+          ? el("facts").value
+          : given.value;
+    if (doc.format !== "sushiki/2" || !doc.proof || !Array.isArray(doc.inputs))
+      throw Error();
+    if (
+      JSON.stringify(doc.inputs) !==
+      JSON.stringify([mode.value, left.value, right.value, h])
+    ) {
+      output.textContent =
+        "入力が記録と異なります。保存時と同じ操作・式・仮定を指定してください。";
+      return;
+    }
+    run(JSON.stringify(doc.proof));
+  } catch {
+    output.textContent =
+      "記録を読めません。1 MB 以内の sushiki v0.2 の JSON を指定してください。";
+  }
+};
+document
+  .querySelectorAll("[data-op]")
+  .forEach(
+    (b) =>
+      (b.onclick = () =>
+        select(
+          b.dataset.op,
+          b.dataset.lhs
+            ? [b.dataset.lhs, b.dataset.rhs, b.dataset.given]
+            : undefined,
+        )),
+  );
 document.querySelectorAll("[data-tex]").forEach((node) => {
   if (window.katex)
     katex.render(node.dataset.tex, node, {
