@@ -2,103 +2,141 @@ import expr
 import expr.{Expr, q, int, symbol, mul, add, sub, div, neg, pow, sqrt, call}
 import std.exact.{Rational}
 
-// Sparse polynomial. A monomial is a sorted list with repetitions.
-// No string encoding, so user-supplied variable names cannot collide.
-pub struct Term { pub vars: Array[String], pub c: Rational }
-pub fn term(v: Array[String], c: Rational) -> Term { Term { vars: v, c } }
-fn before(a: Array[String], b: Array[String]) -> Bool {
-  if a.len() != b.len() {
-    return a.len() > b.len()
+// Sparse graded lexicographic order. Multiplication by a fixed monomial
+// preserves this order, so entire rows can be merged in linear time.
+pub struct Term { pub powers: Array[(String, Int)], pub degree: Int, pub c: Rational }
+fn constant(c: Rational) -> Term { Term { powers: [], degree: 0, c } }
+fn before(a: Term, b: Term) -> Bool {
+  if a.degree != b.degree {
+    return a.degree > b.degree
   }
-  for i in 0..<a.len() { if a[i] != b[i] {
-    return a[i] < b[i]
-  }
+  for i in 0..<a.powers.len().min(b.powers.len()) {
+    let (x, n) = a.powers[i]
+    let (y, m) = b.powers[i]
+    if x != y {
+      return x < y
+    }
+    if n != m {
+      return n > m
+    }
   }
   false
 }
-fn insert(ts: Array[Term], t: Term) -> Result[Array[Term], String] {
-  if t.c == q(0) {
-    return Ok(ts)
-  }
+fn merge(a: Array[Term], b: Array[Term]) -> Result[Array[Term], String] {
   let mut out: Array[Term] = []
-  let mut placed = false
-  for a in ts {
-    if a.vars == t.vars {
-      let c = a.c.add(t.c)?
-      if c != q(0) { out = out.push(term(a.vars, c)) }
-      placed = true
+  let mut i = 0
+  let mut j = 0
+  while i < a.len() || j < b.len() {
+    if j == b.len() || (i < a.len() && before(a[i], b[j])) {
+      out = out.push(a[i])
+      i += 1
+    } else if i == a.len() || before(b[j], a[i]) {
+      out = out.push(b[j])
+      j += 1
     } else {
-      if !placed && before(t.vars, a.vars) {
-        out = out.push(t)
-        placed = true
-      }
-      out = out.push(a)
+      let c = a[i].c.add(b[j].c)?
+      if c != q(0) { out = out.push(Term { c, ..a[i] }) }
+      i += 1
+      j += 1
     }
-  }
-  if !placed { out = out.push(t) }
-  if out.len() > 128 {
-    return Err("term limit")
+    if out.len() > 2048 {
+      return Err("term budget")
+    }
   }
   Ok(out)
 }
-fn times(a: Array[Term], b: Array[Term]) -> Result[Array[Term], String] {
-  if a.len() * b.len() > 2048 {
-    return Err("product limit")
+fn product(a: Term, b: Term) -> Result[Term, String] {
+  let degree = a.degree + b.degree
+  if degree > 4096 {
+    return Err("degree budget")
   }
-  let mut ts: Array[Term] = []
-  for u in a {
-    for v in b {
-      if u.vars.len() + v.vars.len() > 64 {
-        return Err("degree limit")
-      }
-      ts = insert(ts, term(u.vars.concat(v.vars).sorted(), u.c.mul(v.c)?))?
+  let mut powers: Array[(String, Int)] = []
+  let mut i = 0
+  let mut j = 0
+  while i < a.powers.len() || j < b.powers.len() {
+    if j == b.powers.len() || (i < a.powers.len() && a.powers[i].0 < b.powers[j].0) {
+      powers = powers.push(a.powers[i])
+      i += 1
+    } else if i == a.powers.len() || b.powers[j].0 < a.powers[i].0 {
+      powers = powers.push(b.powers[j])
+      j += 1
+    } else {
+      powers = powers.push((a.powers[i].0, a.powers[i].1 + b.powers[j].1))
+      i += 1
+      j += 1
     }
   }
-  Ok(ts)
+  Ok(Term { powers, degree, c: a.c.mul(b.c)? })
+}
+fn times(a: Array[Term], b: Array[Term]) -> Result[Array[Term], String] {
+  if a.len() > b.len() {
+    return times(b, a)
+  }
+  if a.len() * b.len() > 65536 {
+    return Err("product budget")
+  }
+  if !a.is_empty() && a[0].degree + b[0].degree > 4096 {
+    return Err("degree budget")
+  }
+  let mut rows: Array[Array[Term]] = []
+  for u in a {
+    let mut row: Array[Term] = []
+    for v in b { row = row.push(product(u, v)?) }
+    rows = rows.push(row)
+  }
+  while rows.len() > 1 {
+    let mut next: Array[Array[Term]] = []
+    let mut i = 0
+    while i < rows.len() {
+      if i + 1 < rows.len() { next = next.push(merge(rows[i], rows[i + 1])?) }
+      else { next = next.push(rows[i]) }
+      i += 2
+    }
+    rows = next
+  }
+  if rows.is_empty() { Ok([]) } else { Ok(rows[0]) }
 }
 pub fn poly(e: Expr) -> Result[Array[Term], String] {
   match e {
-    Expr.Num(c) => insert([], term([], c)),
-    Expr.Var(x) => Ok([term([x], q(1))]),
-    Expr.Sum(a, b) => {
-      let mut ts = poly(a)?
-      let more = poly(b)?
-      for t in more { ts = insert(ts, t)? }
-      Ok(ts)
-    },
+    Expr.Num(c) => if c == q(0) { Ok([]) } else { Ok([constant(c)]) },
+    Expr.Var(x) => Ok([Term { powers: [(x, 1)], degree: 1, c: q(1) }]),
+    Expr.Sum(a, b) => merge(poly(a)?, poly(b)?),
     Expr.Mul(a, b) => times(poly(a)?, poly(b)?),
     Expr.Div(a, b) => {
       let d = poly(b)?
-      if d.len() != 1 || d[0].vars.len() != 0 {
+      if d.len() != 1 || d[0].degree != 0 {
         return Err("expected nonzero constant denominator")
       }
-      times(poly(a)?, [term([], q(1).div(d[0].c)?)])
+      times(poly(a)?, [constant(q(1).div(d[0].c)?)])
     },
-    Expr.Pow(a, n) if n >= 0 && n <= 64 => {
-      let base = poly(a)?
-      let mut ts = [term([], q(1))]
-      for i in 0..<n { ts = times(ts, base)? }
-      Ok(ts)
+    Expr.Pow(a, n) if n >= 0 && n <= 4096 => {
+      let mut base = poly(a)?
+      let mut k = n
+      let mut out = [constant(q(1))]
+      while k > 0 {
+        if k % 2 == 1 { out = times(out, base)? }
+        k = k / 2
+        if k > 0 { base = times(base, base)? }
+      }
+      Ok(out)
     },
     _ => Err("expected polynomial"),
   }
 }
-pub fn rebuild(ts: Array[Term]) -> Expr {
-  let mut e = int(0)
-  for t in ts {
-    let mut m = Expr.Num(t.c)
-    let mut i = 0
-    while i < t.vars.len() {
-      let x = t.vars[i]
-      let mut k = i + 1
-      while k < t.vars.len() && t.vars[k] == x { k += 1 }
-      m = mul(m, pow(symbol(x), k - i))
-      i = k
-    }
-    e = add(e, m)
+fn build(ts: Array[Term], lo: Int, hi: Int) -> Expr {
+  if hi - lo > 16 {
+    let k = (lo + hi) / 2
+    return add(build(ts, lo, k), build(ts, k, hi))
   }
-  e
+  let mut out = int(0)
+  for i in lo..<hi {
+    let mut m = Expr.Num(ts[i].c)
+    for (x, n) in ts[i].powers { m = mul(m, pow(symbol(x), n)) }
+    out = add(out, m)
+  }
+  out
 }
+pub fn rebuild(ts: Array[Term]) -> Expr { build(ts, 0, ts.len()) }
 pub fn expand(e: Expr) -> Result[Expr, String] { Ok(rebuild(poly(e)?)) }
 
 pub fn pythagoras(e: Expr) -> Bool {
@@ -127,9 +165,10 @@ pub fn simplify(e: Expr) -> Expr {
 }
 
 // Common denominator without cancelling factors which may vanish.
-fn fraction(e: Expr) -> (Expr, Expr) {
+pub fn fraction(e: Expr) -> (Expr, Expr) {
   match e {
     Expr.Div(a, b) => (a, b),
+    Expr.Pow(a, n) if n < 0 && n >= -4096 => (int(1), pow(a, -n)),
     Expr.Sum(a, b) => {
       let (u, v) = fraction(a)
       let (r, s) = fraction(b)
@@ -153,16 +192,16 @@ pub fn coefficients(e: Expr, x: String) -> Result[Array[Rational], String] {
   let mut out = [q(0)]
   let ts = poly(e)?
   for t in ts {
-    for y in t.vars { if y != x {
+    for (y, n) in t.powers { if y != x {
       return Err("expected one variable")
     }
     }
-    while out.len() <= t.vars.len() { out = out.push(q(0)) }
-    out[t.vars.len()] = t.c
+    while out.len() <= t.degree { out = out.push(q(0)) }
+    out[t.degree] = t.c
   }
   Ok(out)
 }
-pub fn solve(e: Expr, x: String) -> Result[Array[Expr], String] {
+fn quadratic(e: Expr, x: String) -> Result[Array[Expr], String] {
   let c = coefficients(e, x)?
   if c.len() == 1 {
     if c[0] == q(0) {
@@ -188,41 +227,209 @@ pub fn solve(e: Expr, x: String) -> Result[Array[Expr], String] {
   let r = sqrt(Expr.Num(d))
   Ok([div(sub(b, r), a), div(add(b, r), a)])
 }
-pub fn factor(e: Expr, x: String) -> Result[Expr, String] {
-  let c = coefficients(e, x)?
-  if c.len() <= 2 {
-    return expand(e)
-  }
-  let roots = solve(e, x)?
-  if roots.is_empty() {
-    return expand(e)
-  }
-  let a = sub(symbol(x), roots[0])
-  let b = if roots.len() == 1 { a } else { sub(symbol(x), roots[1]) }
-  Ok(mul(Expr.Num(c[2]), mul(a, b)))
+// Dense univariate coefficients in ascending order. Zero is [0].
+pub fn trim(a: Array[Rational]) -> Array[Rational] {
+  let mut n = a.len()
+  while n > 1 && a[n - 1] == q(0) { n -= 1 }
+  a.slice(0, n).unwrap()
 }
-
-// Exact long division. Keep the original domain as an explicit side condition.
+pub fn from_coeff(a: Array[Rational], x: String) -> Expr {
+  let mut out = int(0)
+  let mut i = a.len()
+  while i > 0 {
+    i -= 1
+    if a[i] != q(0) { out = add(out, mul(Expr.Num(a[i]), pow(symbol(x), i))) }
+  }
+  out
+}
+pub fn divide(a: Array[Rational], b: Array[Rational]) -> (Array[Rational], Array[Rational]) {
+  let mut r = a
+  let mut quotient = [q(0)]
+  let n = b.len() - 1
+  let mut i = r.len() - 1
+  while i >= n {
+    let c = r[i] / b[n]
+    while quotient.len() <= i - n { quotient = quotient.push(q(0)) }
+    quotient[i - n] = c
+    for j in 0..<b.len() { r[i - n + j] = r[i - n + j] - c * b[j] }
+    i -= 1
+  }
+  (trim(quotient), trim(r))
+}
+pub fn monic(a: Array[Rational]) -> Array[Rational] {
+  let d = a[a.len() - 1]
+  if d == q(0) {
+    return a
+  }
+  let mut out: Array[Rational] = []
+  for c in a { out = out.push(c / d) }
+  out
+}
+pub fn common(a: Array[Rational], b: Array[Rational]) -> Array[Rational] {
+  let mut u = a
+  let mut v = b
+  while v != [q(0)] {
+    let r = divide(u, v).1
+    u = v
+    v = r
+  }
+  monic(u)
+}
+pub fn evaluate(a: Array[Rational], x: Rational) -> Rational {
+  let mut i = a.len()
+  let mut v = q(0)
+  while i > 0 {
+    i -= 1
+    v = v * x + a[i]
+  }
+  v
+}
 pub struct Reduction { pub value: Expr, pub nonzero: Expr }
 pub fn cancel(e: Expr, x: String) -> Result[Reduction, String] {
   let (a, b) = fraction(e)
-  let mut u = coefficients(a, x)?
+  let u = coefficients(a, x)?
   let v = coefficients(b, x)?
-  let n = v.len() - 1
-  if v[n] == q(0) {
+  if v == [q(0)] {
     return Err("zero denominator")
   }
-  let mut value = int(0)
-  let mut k = u.len() - 1
-  while k >= n {
-    let c = u[k] / v[n]
-    value = add(value, mul(Expr.Num(c), pow(symbol(x), k - n)))
-    for j in 0..<v.len() { u[k - n + j] = u[k - n + j] - c * v[j] }
-    k -= 1
+  let g = common(u, v)
+  let top = from_coeff(divide(u, g).0, x)
+  let bot = from_coeff(divide(v, g).0, x)
+  Ok(Reduction { value: div(top, bot), nonzero: b })
+}
+
+// Remove *all* multiplicities of roots excluded by the original denominator.
+pub fn admissible(e: Expr, x: String) -> Result[Array[Rational], String] {
+  let (a, b) = fraction(e)
+  let mut u = coefficients(a, x)?
+  let v = coefficients(b, x)?
+  if v == [q(0)] {
+    return Err("empty domain")
   }
-  for r in u { if r != q(0) {
-    return Err("nonzero remainder")
+  if u == [q(0)] {
+    return Err("identity on original domain")
   }
+  loop {
+    let g = common(u, v)
+    if g.len() == 1 { break }
+    u = divide(u, g).0
   }
-  Ok(Reduction { value, nonzero: b })
+  Ok(u)
+}
+fn divisors(n: Int) -> Array[Int] {
+  let mut ds: Array[Int] = []
+  let mut i = 1
+  while i <= n / i && i <= 2048 {
+    if n % i == 0 {
+      ds = ds.push(i)
+      if n / i != i { ds = ds.push(n / i) }
+    }
+    i += 1
+  }
+  ds
+}
+// Enumerate a bounded subset of the rational-root theorem candidates.
+// Failure to split is never interpreted as absence of real roots.
+fn rational_root(a: Array[Rational]) -> Option[Rational] {
+  if a[0] == q(0) {
+    return Some(q(0))
+  }
+  let mut scale = q(1)
+  for c in a {
+    let d = c.denominator()
+    scale = scale * (d / scale.numerator().gcd(d).unwrap()).to_rational()
+  }
+  let top = (scale * a[0]).abs().numerator().to_int().unwrap_or(1)
+  let bot = (scale * a[a.len() - 1]).abs().numerator().to_int().unwrap_or(1)
+  let mut left = 512
+  for i in divisors(top) {
+    for j in divisors(bot) {
+      let v = q(i) / q(j)
+      if evaluate(a, v) == q(0) {
+        return Some(v)
+      }
+      if evaluate(a, -v) == q(0) {
+        return Some(-v)
+      }
+      left -= 1
+      if left == 0 {
+        return None
+      }
+    }
+  }
+  None
+}
+pub fn solve(e: Expr, x: String) -> Result[Array[Expr], String] {
+  let mut a = admissible(e, x)?
+  let mut roots: Array[Expr] = []
+  if a.len() == 5 && a[1] == q(0) && a[3] == q(0) {
+    let ys = quadratic(from_coeff([a[0], a[2], a[4]], x), x)?
+    for y in ys {
+      if let Expr.Num(t) = y {
+        if t >= q(0) {
+          let u = sqrt(y)
+          if t != q(0) { roots = roots.push(neg(u)) }
+          roots = roots.push(u)
+        }
+      } else {
+        return Err("use isolate for algebraic roots")
+      }
+    }
+    return Ok(roots)
+  }
+  while a.len() > 3 {
+    let r = rational_root(a).ok_or("use isolate for algebraic roots")?
+    if !roots.contains(Expr.Num(r)) { roots = roots.push(Expr.Num(r)) }
+    a = divide(a, [-r, q(1)]).0
+  }
+  let more = quadratic(from_coeff(a, x), x)?
+  for r in more { if !roots.contains(r) { roots = roots.push(r) } }
+  Ok(roots)
+}
+pub fn factor(e: Expr, x: String) -> Result[Expr, String] {
+  let mut a = coefficients(e, x)?
+  let mut out = int(1)
+  if a.len() == 5 && a[1] == q(0) && a[3] == q(0) {
+    let ys = quadratic(from_coeff([a[0], a[2], a[4]], x), x)?
+    if !ys.is_empty() {
+      let v = pow(symbol(x), 2)
+      return Ok(mul(Expr.Num(a[4]), mul(sub(v, ys[0]), sub(v, ys[ys.len() - 1]))))
+    }
+  }
+  while a.len() > 3 {
+    if let Some(r) = rational_root(a) {
+      out = mul(out, sub(symbol(x), Expr.Num(r)))
+      a = divide(a, [-r, q(1)]).0
+    } else { break }
+  }
+  let rest = from_coeff(a, x)
+  if a.len() == 3 {
+    let roots = quadratic(rest, x)?
+    if !roots.is_empty() {
+      let u = sub(symbol(x), roots[0])
+      let v = if roots.len() == 1 { u } else { sub(symbol(x), roots[1]) }
+      return Ok(mul(out, mul(Expr.Num(a[2]), mul(u, v))))
+    }
+  }
+  Ok(mul(out, rest))
+}
+// Simple rational poles, using residues from exact polynomial division.
+pub fn apart(e: Expr, x: String) -> Result[Reduction, String] {
+  let reduced = cancel(e, x)?
+  let (a, b) = fraction(reduced.value)
+  let d = coefficients(b, x)?
+  let (whole, r) = divide(coefficients(a, x)?, d)
+  let mut out = from_coeff(whole, x)
+  let mut v = d
+  while v.len() > 1 {
+    let t = rational_root(v).ok_or("expected rational poles")?
+    let linear = [-t, q(1)]
+    let denom = evaluate(divide(d, linear).0, t)
+    if denom == q(0) {
+      return Err("repeated pole")
+    }
+    out = add(out, div(Expr.Num(evaluate(r, t) / denom), from_coeff(linear, x)))
+    v = divide(v, linear).0
+  }
+  Ok(Reduction { value: out, ..reduced })
 }

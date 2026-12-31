@@ -1,62 +1,181 @@
 import expr
 import expr.{Expr, int, add, sub, mul, neg, div, pow, sqrt}
 import poly.{simplify}
+import poly
 
-// Small dense symbolic matrices. Divisors in the adjugate formula are
-// retained so the caller can inspect the nonsingularity condition.
-fn shape(a: Array[Array[Expr]]) -> Result[Int, String] {
-  let n = a.len()
-  if n == 0 || n > 4 {
-    return Err("expected size 1..4")
+// Bound work rather than imposing a fixed matrix dimension.
+fn width(a: Array[Array[Expr]]) -> Result[Int, String] {
+  if a.is_empty() || a[0].is_empty() {
+    return Err("empty matrix")
   }
-  for row in a { if row.len() != n {
+  let m = a[0].len()
+  for r in a { if r.len() != m {
+    return Err("ragged matrix")
+  }
+  }
+  if a.len() * m * a.len().min(m) > 2000000 {
+    return Err("matrix work budget")
+  }
+  Ok(m)
+}
+fn shape(a: Array[Array[Expr]]) -> Result[Int, String] {
+  if width(a)? != a.len() {
     return Err("expected square matrix")
   }
-  }
-  Ok(n)
+  Ok(a.len())
 }
-fn minor(a: Array[Array[Expr]], r: Int, c: Int) -> Array[Array[Expr]] {
-  let mut m: Array[Array[Expr]] = []
-  for i in 0..<a.len() {
-    if i == r { continue }
-    let mut row: Array[Expr] = []
-    for j in 0..<a.len() { if j != c { row = row.push(a[i][j]) } }
-    m = m.push(row)
+fn rational(a: Array[Array[Expr]]) -> Bool {
+  for r in a {
+    for v in r { if let Expr.Num(c) = v { continue } else {
+      return false
+    }
+    }
   }
+  true
+}
+fn identity(n: Int) -> Array[Array[Expr]] {
+  let mut out: Array[Array[Expr]] = []
+  for i in 0..<n {
+    let mut row: Array[Expr] = []
+    for j in 0..<n { row = row.push(if i == j { int(1) } else { int(0) }) }
+    out = out.push(row)
+  }
+  out
+}
+fn swap(a: Array[Array[Expr]], i: Int, j: Int) -> Array[Array[Expr]] {
+  let mut m = a
+  m[i] = a[j]
+  m[j] = a[i]
   m
 }
-fn determinant(a: Array[Array[Expr]]) -> Expr {
-  if a.is_empty() {
-    return int(1)
+// Bareiss elimination with row exchanges. The pivot is tested exactly.
+fn bareiss(a: Array[Array[Expr]]) -> Expr {
+  let mut m = a
+  let n = a.len()
+  let mut prev = int(1)
+  let mut sign = int(1)
+  for k in 0..<(n - 1) {
+    let mut i = k
+    while i < n && m[i][k] == int(0) { i += 1 }
+    if i == n {
+      return int(0)
+    }
+    if i != k {
+      m = swap(m, i, k)
+      sign = neg(sign)
+    }
+    let pivot = m[k][k]
+    for r in (k + 1)..<n {
+      let mut row = m[r]
+      for j in (k + 1)..<n {
+        row[j] = div(sub(mul(pivot, row[j]), mul(row[k], m[k][j])), prev)
+      }
+      row[k] = int(0)
+      m[r] = row
+    }
+    prev = pivot
   }
-  if a.len() == 1 {
-    return a[0][0]
+  mul(sign, m[n - 1][n - 1])
+}
+fn reduce_rows(a: Array[Array[Expr]], columns: Int) -> Result[(Array[Array[Expr]], Int), String] {
+  let w = width(a)?
+  if !rational(a) {
+    return Err("requires rational entries")
   }
-  let mut d = int(0)
-  for j in 0..<a.len() {
-    let t = mul(a[0][j], determinant(minor(a, 0, j)))
-    d = if j % 2 == 0 { add(d, t) } else { sub(d, t) }
+  let mut m = a
+  let mut pivot = 0
+  for k in 0..<columns {
+    let mut i = pivot
+    while i < m.len() && m[i][k] == int(0) { i += 1 }
+    if i == m.len() { continue }
+    if i != pivot { m = swap(m, i, pivot) }
+    let mut row = m[pivot]
+    let u = row[k]
+    for j in k..<w { row[j] = div(row[j], u) }
+    m[pivot] = row
+    for r in 0..<m.len() {
+      let v = m[r][k]
+      if r == pivot || v == int(0) { continue }
+      let mut dst = m[r]
+      for j in k..<w { dst[j] = sub(dst[j], mul(v, row[j])) }
+      m[r] = dst
+    }
+    pivot += 1
   }
-  simplify(d)
+  Ok((m, pivot))
+}
+pub fn rref(a: Array[Array[Expr]]) -> Result[Array[Array[Expr]], String] {
+  Ok(reduce_rows(a, width(a)?)?.0)
+}
+pub fn rank(a: Array[Array[Expr]]) -> Result[Int, String] {
+  Ok(reduce_rows(a, width(a)?)?.1)
+}
+// Faddeev-LeVerrier. No symbolic pivot assumptions are needed.
+fn characteristic(a: Array[Array[Expr]]) -> Result[(Array[Expr], Array[Array[Expr]]), String] {
+  let n = shape(a)?
+  if n * n * n * n > 2000000 {
+    return Err("characteristic work budget")
+  }
+  let mut b = identity(n)
+  let mut coeff = [int(1)]
+  for k in 1..<(n + 1) {
+    let mut m = matmul(a, b)?
+    let mut trace = int(0)
+    for i in 0..<n { trace = add(trace, m[i][i]) }
+    let c = simplify(div(neg(trace), int(k)))
+    coeff = coeff.push(c)
+    if k < n {
+      for i in 0..<n {
+        let mut row = m[i]
+        row[i] = simplify(add(row[i], c))
+        m[i] = row
+      }
+      b = m
+    }
+  }
+  Ok((coeff, b))
+}
+pub fn charpoly(a: Array[Array[Expr]], x: String) -> Result[Expr, String] {
+  let (coeff, _) = characteristic(a)?
+  let mut out = int(0)
+  for c in coeff {
+    if expr.depends(c, x) {
+      return Err("variable must be fresh")
+    }
+    out = add(mul(out, expr.symbol(x)), c)
+  }
+  Ok(simplify(out))
 }
 pub fn det(a: Array[Array[Expr]]) -> Result[Expr, String] {
-  let _ = shape(a)?
-  Ok(determinant(a))
+  let n = shape(a)?
+  if rational(a) {
+    return Ok(bareiss(a))
+  }
+  let c = characteristic(a)?.0[n]
+  Ok(if n % 2 == 0 { c } else { simplify(neg(c)) })
 }
 pub fn inverse(a: Array[Array[Expr]]) -> Result[Array[Array[Expr]], String] {
-  let d = det(a)?
-  if d == int(0) {
-    return Err("singular matrix")
-  }
+  let n = shape(a)?
   let mut out: Array[Array[Expr]] = []
-  for i in 0..<a.len() {
-    let mut row: Array[Expr] = []
-    for j in 0..<a.len() {
-      let m = determinant(minor(a, j, i))
-      let c = if (i + j) % 2 == 0 { m } else { neg(m) }
-      row = row.push(div(c, d))
+  if rational(a) {
+    let unit = identity(n)
+    let mut augmented: Array[Array[Expr]] = []
+    for i in 0..<n { augmented = augmented.push(a[i].concat(unit[i])) }
+    let (m, r) = reduce_rows(augmented, n)?
+    if r < n {
+      return Err("singular matrix")
     }
-    out = out.push(row)
+    for row in m { out = out.push(row.slice(n, 2 * n).unwrap()) }
+  } else {
+    let (coeff, b) = characteristic(a)?
+    if coeff[n] == int(0) {
+      return Err("singular matrix")
+    }
+    for row in b {
+      let mut values: Array[Expr] = []
+      for v in row { values = values.push(div(neg(v), coeff[n])) }
+      out = out.push(values)
+    }
   }
   Ok(out)
 }
@@ -84,6 +203,25 @@ pub fn matmul(a: Array[Array[Expr]], b: Array[Array[Expr]]) -> Result[Array[Arra
   Ok(out)
 }
 pub fn linear_solve(a: Array[Array[Expr]], b: Array[Expr]) -> Result[Array[Expr], String] {
+  let n = width(a)?
+  if a.len() != b.len() {
+    return Err("shape mismatch")
+  }
+  if rational(a) && rational([b]) {
+    let mut m: Array[Array[Expr]] = []
+    for i in 0..<a.len() { m = m.push(a[i].push(b[i])) }
+    let (rows, r) = reduce_rows(m, n)?
+    for j in r..<rows.len() { if rows[j][n] != int(0) {
+      return Err("inconsistent system")
+    }
+    }
+    if r < n {
+      return Err("infinitely many solutions")
+    }
+    let mut values: Array[Expr] = []
+    for j in 0..<n { values = values.push(rows[j][n]) }
+    return Ok(values)
+  }
   let inv = inverse(a)?
   if a.len() != b.len() {
     return Err("shape mismatch")
@@ -98,10 +236,28 @@ pub fn linear_solve(a: Array[Array[Expr]], b: Array[Expr]) -> Result[Array[Expr]
 }
 pub fn eigenvalues(a: Array[Array[Expr]]) -> Result[Array[Expr], String] {
   if shape(a)? != 2 {
-    return Err("expected 2x2")
+    if !rational(a) {
+      return Err("use charpoly for symbolic entries")
+    }
+    let f = charpoly(a, "lambda")?
+    let rs = poly.solve(f, "lambda")?
+    let mut out: Array[Expr] = []
+    let mut p = poly.coefficients(f, "lambda")?
+    for r in rs {
+      if let Expr.Num(v) = r {
+        while p.len() > 1 && poly.evaluate(p, v) == expr.q(0) {
+          out = out.push(r)
+          p = poly.divide(p, [-v, expr.q(1)]).0
+        }
+      } else { out = out.push(r) }
+    }
+    if out.len() != a.len() {
+      return Err("not all eigenvalues are real")
+    }
+    return Ok(out)
   }
   let tr = add(a[0][0], a[1][1])
-  let d = simplify(sub(pow(tr, 2), mul(int(4), determinant(a))))
+  let d = simplify(sub(pow(tr, 2), mul(int(4), det(a)?)))
   if let Expr.Num(n) = d {
     if n < expr.q(0) {
       return Err("non-real eigenvalues")

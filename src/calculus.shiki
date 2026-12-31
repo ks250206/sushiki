@@ -1,3 +1,7 @@
+import poly
+import series
+import roots
+import std.exact.{Rational}
 import expr.{Expr, q, int, symbol, add, sub, neg, mul, div, pow, call, exp, sin, cos, sqrt, depends, subs, evalf, total}
 import poly.{simplify, coefficients}
 
@@ -41,7 +45,15 @@ fn primitive(e: Expr, x: String) -> Result[Expr, String] {
     Expr.Mul(a, b) if !depends(a, x) => Ok(mul(a, primitive(b, x)?)),
     Expr.Mul(a, b) if !depends(b, x) => Ok(mul(b, primitive(a, x)?)),
     Expr.Div(a, b) if !depends(b, x) => Ok(div(primitive(a, x)?, b)),
-    Expr.Div(a, b) if !depends(a, x) && b == v => Ok(mul(a, call("ln", call("abs", v)))),
+    Expr.Div(a, b) if !depends(a, x) => {
+      let d = coefficients(b, x)?
+      if d.len() != 2 {
+        return Err("expected simple pole")
+      }
+      Ok(mul(div(a, Expr.Num(d[1])), call("ln", call("abs", b))))
+    },
+    Expr.Mul(a, Expr.Call("exp", b)) => parts(a, b, x),
+    Expr.Mul(Expr.Call("exp", b), a) => parts(a, b, x),
     Expr.Var(_) => Ok(div(pow(v, 2), int(2))),
     Expr.Pow(a, n) if a == v && n >= -64 && n <= 64 => {
       if n == -1 {
@@ -63,68 +75,132 @@ fn primitive(e: Expr, x: String) -> Result[Expr, String] {
     _ => Err("unsupported integral"),
   }
 }
-pub fn integrate(e: Expr, x: String) -> Result[Expr, String] {
-  Ok(simplify(primitive(simplify(e), x)?))
+pub fn diff_n(e: Expr, x: String, n: Int) -> Result[Expr, String] {
+  if n < 0 || n > 64 {
+    return Err("derivative budget")
+  }
+  let mut d = e
+  for i in 0..<n { d = diff(d, x)? }
+  Ok(d)
 }
-// Only total integrands: evaluating a primitive across a pole is unsound.
-pub fn definite(e: Expr, x: String, lo: Int, hi: Int) -> Result[Expr, String] {
+
+// Polynomial times a linear exponential. The polynomial factor of the
+// primitive satisfies Q' + a Q = P. Solve from the leading term down.
+fn parts(p: Expr, u: Expr, x: String) -> Result[Expr, String] {
+  let mut c = coefficients(p, x)?
+  let d = coefficients(u, x)?
+  if d.len() != 2 {
+    return Err("expected linear exponent")
+  }
+  let mut i = c.len()
+  let mut next = q(0)
+  while i > 0 {
+    i -= 1
+    c[i] = (c[i] - q(i + 1) * next) / d[1]
+    next = c[i]
+  }
+  Ok(mul(poly.from_coeff(c, x), exp(u)))
+}
+pub fn integrate(e: Expr, x: String) -> Result[Expr, String] {
+  let p = simplify(e)
+  if let Ok(v) = primitive(p, x) {
+    return Ok(simplify(v))
+  }
+  if let Ok(r) = poly.apart(p, x) {
+    if r.value != p {
+      return Ok(simplify(primitive(r.value, x)?))
+    }
+  }
+  Err("unsupported integral")
+}
+pub fn definite_q(e: Expr, x: String, lo: Rational, hi: Rational) -> Result[Expr, String] {
   if !total(e) {
-    return Err("continuity not established")
+    let (a, b) = poly.fraction(e)
+    let _ = coefficients(a, x)?
+    let d = coefficients(b, x)?
+    if roots.has_zero(d, lo, hi)? {
+      return Err("singularity on integration interval")
+    }
   }
   let p = integrate(e, x)?
-  Ok(simplify(sub(subs(p, x, int(hi)), subs(p, x, int(lo)))))
+  Ok(simplify(sub(subs(p, x, Expr.Num(hi)), subs(p, x, Expr.Num(lo)))))
+}
+pub fn definite(e: Expr, x: String, lo: Int, hi: Int) -> Result[Expr, String] {
+  definite_q(e, x, q(lo), q(hi))
 }
 pub fn taylor(e: Expr, x: String, center: Int, order: Int) -> Result[Expr, String] {
+  if let Ok(s) = series.series(e, x, center, order) {
+    return Ok(s.value)
+  }
   if order < 0 || order > 12 || !total(e) {
     return Err("series domain or order")
   }
   let mut d = e
-  let mut fac = 1
+  let mut fac = q(1)
   let mut p = int(0)
   let h = sub(symbol(x), int(center))
   for k in 0..<(order + 1) {
-    if k > 0 { d = diff(d, x)?
-      fac *= k
+    if k > 0 {
+      d = diff(d, x)?
+      fac = fac * q(k)
     }
     let v = subs(d, x, int(center))
     if !total(v) {
       return Err("singular derivative")
     }
-    p = add(p, mul(div(v, int(fac)), pow(h, k)))
+    p = add(p, mul(div(v, Expr.Num(fac)), pow(h, k)))
   }
   Ok(simplify(p))
 }
-pub fn limit(e: Expr, x: String, point: Int) -> Result[Expr, String] {
-  if total(e) {
-    return Ok(simplify(subs(e, x, int(point))))
-  }
-  if e == div(sin(symbol(x)), symbol(x)) && point == 0 {
-    return Ok(int(1))
-  }
-  if let Expr.Div(a, b) = e {
-    let _ = coefficients(a, x)?
-    let v = coefficients(b, x)?
-    if v.len() == 1 && v[0] == q(0) {
-      return Err("zero denominator")
-    }
-    let mut num = a
-    let mut den = b
-    for k in 0..<v.len() {
-      let n = simplify(subs(num, x, int(point)))
-      let d = simplify(subs(den, x, int(point)))
-      if d != int(0) {
-        return Ok(div(n, d))
-      }
-      if n != int(0) {
-        return Err("pole")
-      }
-      num = diff(num, x)?
-      den = diff(den, x)?
-    }
-  }
-  Err("unsupported limit")
+pub enum Limit { Finite(Expr), PlusInfinity, MinusInfinity }
+fn infinity(s: Rational, odd: Bool, left: Bool) -> Limit {
+  if (s > q(0)) != (left && odd) { PlusInfinity } else { MinusInfinity }
 }
-
+pub fn limit_infinity(e: Expr, x: String, negative: Bool) -> Result[Limit, String] {
+  let (a, b) = poly.fraction(e)
+  let p = coefficients(a, x)?
+  let d = coefficients(b, x)?
+  if d == [q(0)] {
+    return Err("empty domain")
+  }
+  if p.len() < d.len() {
+    return Ok(Finite(int(0)))
+  }
+  let v = p[p.len() - 1] / d[d.len() - 1]
+  if p.len() == d.len() {
+    return Ok(Finite(Expr.Num(v)))
+  }
+  Ok(infinity(v, (p.len() - d.len()) % 2 == 1, negative))
+}
+pub fn limit_side(e: Expr, x: String, point: Int, left: Bool) -> Result[Limit, String] {
+  if total(e) {
+    return Ok(Finite(simplify(subs(e, x, int(point)))))
+  }
+  let (a, b) = poly.fraction(e)
+  if let Ok(value) = series.jet(e, x, point, 0) {
+    return Ok(Finite(Expr.Num(value[0])))
+  }
+  for n in [2, 8, 32, 64] {
+    let u = series.jet(a, x, point, n)?
+    let v = series.jet(b, x, point, n)?
+    let mut k = 0
+    while k <= n && v[k] == q(0) { k += 1 }
+    if k > n { continue }
+    for j in 0..<k {
+      if u[j] != q(0) {
+        return Ok(infinity(u[j] / v[k], (k - j) % 2 == 1, left))
+      }
+    }
+    return Ok(Finite(Expr.Num(u[k] / v[k])))
+  }
+  Err("undetermined limit")
+}
+pub fn limit(e: Expr, x: String, point: Int) -> Result[Expr, String] {
+  match limit_side(e, x, point, false)? {
+    Finite(y) => Ok(y),
+    _ => Err("pole"),
+  }
+}
 // y' = a*y + b, y(0) = y0
 pub fn ode_linear(a: Int, b: Int, y0: Expr, x: String) -> Result[Expr, String] {
   if depends(y0, x) {
@@ -221,4 +297,28 @@ pub fn bisect(e: Expr, x: String, lo: F64, hi: F64, tol: F64) -> Result[F64, Str
     if (r < 0.0) == (u < 0.0) { a = mid } else { b = mid }
   }
   Err("residual too large")
+}
+
+// Sufficient half-plane Re(s) > abscissa, before any cancellation.
+pub struct Transform { pub value: Expr, pub abscissa: Rational }
+fn growth(e: Expr, t: String) -> Result[Rational, String] {
+  match e {
+    Expr.Sum(a, b) => {
+      let l = growth(a, t)?
+      let r = growth(b, t)?
+      Ok(if l > r { l } else { r })
+    },
+    Expr.Mul(a, b) if !depends(a, t) => growth(b, t),
+    Expr.Call("exp", a) if depends(a, t) => {
+      let c = coefficients(a, t)?
+      if c.len() != 2 {
+        return Err("expected linear exponent")
+      }
+      Ok(c[1])
+    },
+    _ => Ok(q(0)),
+  }
+}
+pub fn laplace_with_domain(e: Expr, t: String, s: String) -> Result[Transform, String] {
+  Ok(Transform { value: laplace(e, t, s)?, abscissa: growth(e, t)? })
 }

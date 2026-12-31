@@ -2,7 +2,7 @@ import akashi as a
 import sushiki as s
 
 @test fn shifted_cube() {
-  let config = a.Config { seed: 701, trials: 64, .. }
+  let config = a.Config { seed: 701, trials: 1000, .. }
   let result = a.check(a.int_range(-1000, 1000).unwrap(), config, fn(n: Int) {
     let x = s.symbol("x")
     let e = s.pow(s.add(x, s.int(n)), 3)

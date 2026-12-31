@@ -1,9 +1,14 @@
-pub import matrix.{det, inverse, matmul, linear_solve, eigenvalues}
-pub import calculus.{diff, integrate, definite, taylor, limit, ode_linear, laplace, gradient, divergence, curl, bisect}
-pub import proof.{Proof, Verdict, Given, prove_equal, prove_under, prove_ge, prove_sum, check, check_chain}
-pub import expr.{Expr, int, symbol, add, sub, mul, div, pow, neg, call, sin, cos, sqrt, exp, subs, evalf}
-pub import syntax.{parse, show, latex}
-pub import poly.{expand, simplify, together, solve, factor, cancel, Reduction}
+pub import series.{Series, series}
+import expr
+pub import context.{Given, validate, refine}
+pub import roots.{Root, Isolation, SignChart, isolate, sign_chart}
+pub import matrix.{rref, rank, charpoly, det, inverse, matmul, linear_solve, eigenvalues}
+pub import calculus.{Transform, laplace_with_domain, Limit, limit_side, limit_infinity, diff_n, definite_q, diff, integrate, definite, taylor, limit, ode_linear, laplace, gradient, divergence, curl, bisect}
+pub import evidence.{Goal, Proof, Verdict, Status, verify, save_proof, load_proof}
+pub import proof.{telescope, prove, prove_sum_from, prove_equal, prove_under, prove_ge, prove_sum, check, check_chain}
+pub import expr.{Expr, int, symbol, add, sub, mul, div, pow, neg, call, sin, cos, sqrt, exp, subs, substitute, evalf}
+pub import syntax.{parse, parse_with, Limits, show, latex}
+pub import poly.{expand, simplify, together, solve, factor, apart, cancel, Reduction}
 @test fn smoke() {
   let e = parse("x^2 + 1/3").unwrap()
   assert show(e) == "x^2 + 1/3"
@@ -40,10 +45,10 @@ fn read(t: String) -> Expr { parse(t).unwrap() }
   assert read("-2^2") == int(-4)
   assert read("1/3 + 2/3") == int(1)
   assert show(read("999999999999999999999 + 1")) == "1000000000000000000000"
-  for bad in ["", "x^y", "1/0", "2x", "f(x)", "a+", "a)", "(x", "*x", "x^65", "x^^", "3.14", "x^2^3", "(".repeat(50) + "1" + ")".repeat(50)] {
+  for bad in ["", "x^y", "1/0", "2x", "f(x)", "a+", "a)", "(x", "*x", "x^1025", "x^^", "x^2^3", "(".repeat(50) + "1" + ")".repeat(50)] {
     assert parse(bad).is_err()
   }
-  assert expand(read("(x+y+z)^20")).is_err()
+  assert expand(read("(x+y+z)^100")).is_err()
   assert latex(read("sqrt(x)/2")) == "\\frac{\\sqrt{x}}{2}"
   assert evalf(read("x/y"), "x", 1.0).is_err()
   assert evalf(read("1/x"), "x", 0.0).is_err()
@@ -55,7 +60,7 @@ fn read(t: String) -> Expr { parse(t).unwrap() }
   assert simplify(read("sin(x)^2+cos(x)^2")) == int(1)
   let r = cancel(read("(x^2-1)/(x-1)"), "x").unwrap()
   assert r.nonzero == read("x-1")
-  assert cancel(read("x/(x+1)"), "x").is_err()
+  assert cancel(read("x/(x+1)"), "x").unwrap().value == read("x/(x+1)")
   assert together(read("1/x+1/y")) == read("(x+y)/(x*y)")
   assert definite(read("1/x"), "x", -1, 1).is_err()
   assert limit(read("1/x"), "x", 0).is_err()
@@ -90,7 +95,7 @@ fn read(t: String) -> Expr { parse(t).unwrap() }
   assert prove_sum(read("n^2"), read("n*(n+1)*(2*n+1)/6"), "n").verdict == Verdict.Proved
   assert prove_sum(read("n"), read("n^2"), "n").verdict != Verdict.Proved
   let many = read("a*b*c*d*e")
-  assert !check(many, read("e*d*c*b*a"), Given.Real, prove_equal(many, read("e*d*c*b*a")))
+  assert check(many, read("e*d*c*b*a"), Given.Real, prove_equal(many, read("e*d*c*b*a")))
 }
 @test fn solving() {
   let f = read("x^2-5*x+6")
@@ -114,7 +119,7 @@ fn read(t: String) -> Expr { parse(t).unwrap() }
   assert laplace(read("exp(2*t)"), "t", "s").unwrap() == read("1/(s-2)")
   assert ode_linear(2, 0, int(3), "t").unwrap() == read("3*exp(2*t)")
   assert taylor(read("abs(x)"), "x", 0, 2).is_err()
-  assert taylor(read("exp(x)"), "x", 0, 13).is_err()
+  assert taylor(read("exp(x)"), "x", 0, 65).is_err()
 }
 @test fn vector_calculus() {
   let axes = ["x", "y", "z"]
@@ -127,4 +132,116 @@ fn read(t: String) -> Expr { parse(t).unwrap() }
   assert det([[symbol("x"), int(1)], [int(1), symbol("x")]]).unwrap() == read("x^2-1")
   assert inverse([[int(2), int(1)], [int(4), int(2)]]).is_err()
   assert det([[int(1), int(2)]]).is_err()
+}
+
+// Regressions from the v0.1 comparison with SymPy 1.14.
+@test fn proof_gaps() {
+  let x = symbol("x")
+  let root = read("sqrt(x^2)")
+  let v = read("abs(x)")
+  assert check(root, v, Given.Real, prove_equal(root, v))
+  assert prove_equal(read("(x^2-1)/(x-1)"), read("x+1")).verdict == Verdict.Conditional
+  assert prove_equal(read("x+y+z"), read("x+y-2")).verdict == Verdict.Disproved
+  assert prove_ge(read("x^2+2*x+1"), int(0), Given.Real).verdict == Verdict.Proved
+  let p = prove_equal(x, x)
+  assert !check(symbol("y"), symbol("y"), Given.Real, p)
+  assert !check(x, x, Given.Nonzero("x"), p)
+  assert prove_under(read("x/x"), int(1), Given.Nonnegative("x")).verdict == Verdict.Conditional
+}
+@test fn algebra_gaps() {
+  let r = cancel(read("(x^2-1)/(x^2+x)"), "x").unwrap()
+  assert r.value == read("(x-1)/x")
+  assert r.nonzero == read("x^2+x")
+  assert solve(read("x^3-6*x^2+11*x-6"), "x").unwrap() == [int(1), int(2), int(3)]
+  assert expand(read("(x+y+z)^15")).is_ok()
+}
+@test fn calculus_gaps() {
+  assert integrate(read("x*exp(x)"), "x").unwrap() == read("(x-1)*exp(x)")
+  assert definite(read("1/x"), "x", 1, 2).unwrap() == read("ln(2)")
+  assert taylor(read("ln(1+x)"), "x", 0, 4).unwrap() == simplify(read("x-x^2/2+x^3/3-x^4/4"))
+  assert limit(read("(1-cos(x))/x^2"), "x", 0).unwrap() == read("1/2")
+}
+@test fn algebraic_roots() {
+  let f = read("(x^2-2)^2*(x-3)")
+  let r = isolate(f, "x").unwrap().roots
+  assert r.len() == 3 && r[0].multiplicity == 2 && r[2].multiplicity == 1
+  assert sign_chart(f, "x").unwrap().signs == [-1, -1, -1, 1]
+  assert solve(read("(x^2-1)/(x^2+x)-2"), "x").unwrap() == []
+  assert expand(factor(read("2*x^3-3*x^2-2*x"), "x").unwrap()).unwrap() == simplify(read("2*x^3-3*x^2-2*x"))
+  assert apart(read("1/(x^2-1)"), "x").is_ok()
+}
+@test fn replay_records() {
+  let h = Given.All([Given.Positive("x"), Given.Integer("y")])
+  assert validate(Given.All([Given.Positive("x"), Given.Nonpositive("x")])).is_err()
+  let a = read("x/x")
+  let p = prove_under(a, int(1), h)
+  assert check(a, int(1), h, p)
+  let g = Goal { kind: "eq", lhs: a, rhs: int(1), given: h, .. }
+  assert verify(g, load_proof(save_proof(p).unwrap()).unwrap()) == Status.Valid
+  assert verify(g, Proof { rule: "fake", ..p }) == Status.Unsupported
+  assert verify(g, Proof { refs: [1], ..p }) == Status.Invalid
+  let eq = Goal { lhs: read("(x^2-1)/(x^2+x)"), rhs: read("(x-1)/x"), kind: "eq", .. }
+  let cond = prove(eq, 32).unwrap()
+  assert cond.verdict == Verdict.Conditional && verify(eq, cond) == Status.Valid
+  assert verify(eq, Proof { conditions: [], ..cond }) == Status.Invalid
+  let goal = Goal { given: Given.All([Given.Nonzero("x"), Given.Exclude("x", expr.q(-1))]), ..eq }
+  assert prove(goal, 10).unwrap().verdict == Verdict.Proved
+  let many = prove_equal(read("a*b*c*d*e"), read("e*d*c*b*a"))
+  assert many.steps[1] == "exact interpolation: 32"
+  for item in [
+    Goal { kind: "eq", lhs: read("sqrt(x^2)"), rhs: read("abs(x)"), .. },
+    Goal { kind: "eq", lhs: read("x+y+z"), rhs: read("x+y-2"), .. },
+    Goal { kind: "ge", lhs: read("x^2+2*x+1"), rhs: int(0), .. },
+    Goal { kind: "sum", lhs: read("n"), rhs: read("n*(n+1)/2-1"), start: 2, .. },
+    Goal { kind: "eq", lhs: read("sin(x)^2+cos(x)^2"), rhs: int(1), .. },
+    Goal { kind: "eq", lhs: a, rhs: a, given: h, .. },
+  ] {
+    let pr = prove(item, 48).unwrap()
+    assert verify(item, pr) == Status.Valid
+    assert verify(item, Proof { steps: ["bad"], ..pr }) == Status.Invalid
+    assert verify(item, Proof { points: ["999"], ..pr }) == Status.Invalid
+  }
+}
+
+@test fn elimination() {
+  let mut m: Array[Array[Expr]] = []
+  let mut b: Array[Expr] = []
+  for i in 0..<10 {
+    let mut row: Array[Expr] = []
+    for j in 0..<10 { row = row.push(if i + j == 9 { int(1) } else { int(0) }) }
+    m = m.push(row)
+    b = b.push(int(i))
+  }
+  assert det(m).unwrap() == int(-1)
+  assert inverse(m).unwrap() == m
+  assert rank(m).unwrap() == 10
+  assert linear_solve(m, b).unwrap() == b.reverse()
+  assert linear_solve([[int(1)], [int(1)]], [int(1), int(2)]).is_err()
+  assert linear_solve([[int(1), int(1)]], [int(1)]).is_err()
+  let a = [[int(1), int(2), int(3)], [int(0), int(2), int(3)], [int(0), int(0), int(3)]]
+  assert eigenvalues(a).unwrap() == [int(1), int(2), int(3)]
+}
+@test fn limits_and_series() {
+  assert series(read("exp(x)"), "x", 0, 20).unwrap().remainder_order == 21
+  assert limit_side(read("1/x"), "x", 0, true).unwrap() == Limit.MinusInfinity
+  assert limit_side(read("1/x"), "x", 0, false).unwrap() == Limit.PlusInfinity
+  assert limit_infinity(read("2*x^2/(x^2+1)"), "x", true).unwrap() == Limit.Finite(int(2))
+  assert definite_q(read("x"), "x", expr.q(0), expr.q(1) / expr.q(2)).unwrap() == read("1/8")
+  assert definite(read("1/(x-1)"), "x", 2, 0).is_err()
+  assert definite(read("1/(x^2-1)"), "x", -2, 2).is_err()
+  assert diff_n(read("x^4"), "x", 3).unwrap() == read("24*x")
+  assert read("0.10+0.2") == read("3/10")
+  assert evalf(read("pi()"), "x", 0.0).unwrap() > 3.14
+  assert substitute(read("x-y"), [("x", symbol("y")), ("y", symbol("x"))]) == read("y-x")
+  assert read("1+".repeat(120) + "1") == int(121)
+  assert parse_with("x^5", Limits { exponent: 4, .. }).is_err()
+  assert expand(read("(x+1)^100")).is_ok()
+}
+@test fn advanced_examples() {
+  assert prove_ge(read("x^2+y^2"), read("2*x*y"), Given.Real).verdict == Verdict.Proved
+  let (g, p) = telescope(read("n^3"), "n", 3).unwrap()
+  assert verify(g, p) == Status.Valid
+  assert laplace_with_domain(read("exp(3*t)+sin(t)"), "t", "s").unwrap().abscissa == expr.q(3)
+  assert solve(read("x^4-5*x^2+6"), "x").unwrap().len() == 4
+  assert expand(factor(read("x^4-5*x^2+6"), "x").unwrap()).unwrap() == simplify(read("x^4-5*x^2+6"))
 }

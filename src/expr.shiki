@@ -1,3 +1,4 @@
+import std.math
 import std.exact
 import std.exact.{Rational}
 
@@ -23,7 +24,7 @@ pub fn total(e: Expr) -> Bool {
     Mul(a, b) => total(a) && total(b),
     Div(a, Num(b)) => b != q(0) && total(a),
     Pow(a, n) => n >= 0 && total(a),
-    Call(f, a) => ["exp", "sin", "cos", "abs"].contains(f) && total(a),
+    Call(f, a) => ["exp", "sin", "cos", "abs", "pi", "e"].contains(f) && total(a),
     _ => false,
   }
 }
@@ -157,11 +158,30 @@ pub fn evalf(e: Expr, x: String, t: F64) -> Result[F64, String] {
     Call(f, a) => {
       let z = evalf(a, x, t)?
       match f {
+        "pi" => Ok(math.pi()), "e" => Ok(math.e()),
         "sin" => finite(z.sin()), "cos" => finite(z.cos()),
         "tan" => finite(z.tan()), "exp" => finite(z.exp()),
         "ln" => finite(z.ln()), "sqrt" => finite(z.sqrt()),
         "abs" => finite(z.abs()), _ => Err("unknown function"),
       }
     },
+  }
+}
+
+pub fn substitute(e: Expr, bindings: Array[(String, Expr)]) -> Expr {
+  match e {
+    Num(_) => e,
+    Var(x) => {
+      for (name, value) in bindings { if name == x {
+        return value
+      }
+      }
+      e
+    },
+    Sum(a, b) => add(substitute(a, bindings), substitute(b, bindings)),
+    Mul(a, b) => mul(substitute(a, bindings), substitute(b, bindings)),
+    Div(a, b) => div(substitute(a, bindings), substitute(b, bindings)),
+    Pow(a, n) => pow(substitute(a, bindings), n),
+    Call(f, a) => call(f, substitute(a, bindings)),
   }
 }

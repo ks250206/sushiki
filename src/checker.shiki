@@ -6,33 +6,33 @@ import bounds
 import expr.{Expr, q}
 import std.exact.{Rational}
 
-fn bound(e: Expr) -> Result[(Int, Array[String]), String] {
+fn bound(e: Expr, x0: String) -> Result[(Int, Array[String]), String] {
   match e {
     Expr.Num(_) => Ok((0, [])),
-    Expr.Var(x) => Ok((1, [x])),
+    Expr.Var(x) => Ok((if x == x0 { 1 } else { 0 }, [x])),
     Expr.Sum(a, b) => {
-      let (d, v) = bound(a)?
-      let (k, w) = bound(b)?
+      let (d, v) = bound(a, x0)?
+      let (k, w) = bound(b, x0)?
       Ok((d.max(k), v.concat(w)))
     },
     Expr.Mul(a, b) => {
-      let (d, v) = bound(a)?
-      let (k, w) = bound(b)?
-      if d + k > 64 {
+      let (d, v) = bound(a, x0)?
+      let (k, w) = bound(b, x0)?
+      if bounds.degree_sum(d, k) < 0 {
         return Err("degree limit")
       }
       Ok((d + k, v.concat(w)))
     },
     Expr.Div(a, b) => {
-      let (_, v) = bound(b)?
+      let (_, v) = bound(b, x0)?
       if !v.is_empty() || at(b, [], [])? == q(0) {
         return Err("domain")
       }
-      bound(a)
+      bound(a, x0)
     },
-    Expr.Pow(a, n) if n >= 0 && n <= 64 => {
-      let (d, v) = bound(a)?
-      if d * n > 64 {
+    Expr.Pow(a, n) if n >= 0 && n <= 4096 => {
+      let (d, v) = bound(a, x0)?
+      if d * n > 4096 {
         return Err("degree limit")
       }
       Ok((d * n, v))
@@ -40,13 +40,13 @@ fn bound(e: Expr) -> Result[(Int, Array[String]), String] {
     _ => Err("outside polynomial fragment"),
   }
 }
-pub fn at(e: Expr, names: Array[String], values: Array[Int]) -> Result[Rational, String] {
+pub fn at(e: Expr, names: Array[String], values: Array[Rational]) -> Result[Rational, String] {
   match e {
     Expr.Num(c) => Ok(c),
     Expr.Var(x) => {
       for i in 0..<names.len() {
         if names[i] == x && i < values.len() {
-          return Ok(q(values[i]))
+          return Ok(values[i])
         }
       }
       Err("free variable")
@@ -54,7 +54,7 @@ pub fn at(e: Expr, names: Array[String], values: Array[Int]) -> Result[Rational,
     Expr.Sum(a, b) => at(a, names, values)?.add(at(b, names, values)?),
     Expr.Mul(a, b) => at(a, names, values)?.mul(at(b, names, values)?),
     Expr.Div(a, b) => at(a, names, values)?.div(at(b, names, values)?),
-    Expr.Pow(a, n) if n >= -64 && n <= 64 => {
+    Expr.Pow(a, n) if n >= -4096 && n <= 4096 => {
       let base = at(a, names, values)?
       let mut r = q(1)
       for i in 0..<n.abs() { r = r.mul(base)? }
@@ -76,11 +76,17 @@ pub fn at(e: Expr, names: Array[String], values: Array[Int]) -> Result[Rational,
   }
 }
 pub fn interpolate(e: Expr) -> Result[Int, String] {
-  let (d, vs) = bound(e)?
+  let (_, vs) = bound(e, "")?
+  let mut widths: Array[Int] = []
   let mut names: Array[String] = []
   let mut count = 1
   for v in vs {
     if !names.contains(v) {
+      let (d, _) = bound(e, v)?
+      if d > 64 {
+        return Err("grid limit")
+      }
+      widths = widths.push(d + 1)
       count = bounds.next_grid(count, d)
       if count < 0 {
         return Err("grid limit")
@@ -90,10 +96,10 @@ pub fn interpolate(e: Expr) -> Result[Int, String] {
   }
   for i in 0..<count {
     let mut k = i
-    let mut values: Array[Int] = []
-    for v in names {
-      values = values.push(k % (d + 1))
-      k = k / (d + 1)
+    let mut values: Array[Rational] = []
+    for w in widths {
+      values = values.push(q(bounds.grid_digit(k, w)))
+      k = k / w
     }
     if at(e, names, values)? != q(0) {
       return Err("nonzero")

@@ -4,8 +4,15 @@ import std.exact
 fn digit(c: Char) -> Bool { c >= '0' && c <= '9' }
 fn letter(c: Char) -> Bool { c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') }
 
-fn tokens(s: String) -> Result[Array[String], String] {
-  if s.len() > 2048 {
+pub struct Limits {
+  pub chars: Int = 8192,
+  pub tokens: Int = 640,
+  pub depth: Int = 40,
+  pub exponent: Int = 1024,
+}
+
+fn tokens(s: String, lim: Limits) -> Result[Array[String], String] {
+  if s.len() > lim.chars || s.len() > 65536 {
     return Err("input too long")
   }
   let cs: Array[Char] = s.chars().collect()
@@ -21,11 +28,23 @@ fn tokens(s: String) -> Result[Array[String], String] {
         w += cs[i].to_string()
         i += 1
       }
+      if digit(c) && i < cs.len() && cs[i] == '.' {
+        i += 1
+        let start = i
+        while i < cs.len() && digit(cs[i]) {
+          w += cs[i].to_string()
+          i += 1
+        }
+        if start == i {
+          return Err("expected decimal digits at " + i.to_string())
+        }
+        w += "/1" + "0".repeat(i - start)
+      }
     } else if !['+', '-', '*', '/', '^', '(', ')'].contains(c) {
-      return Err("unexpected character: " + w)
+      return Err("unexpected character at " + i.to_string() + ": " + w)
     }
-    if w.len() > 128 || ts.len() >= 192 {
-      return Err("expression limit")
+    if w.len() > 128 || ts.len() >= lim.tokens || ts.len() >= 896 {
+      return Err("expression limit at " + i.to_string())
     }
     ts = ts.push(w)
   }
@@ -33,13 +52,13 @@ fn tokens(s: String) -> Result[Array[String], String] {
 }
 
 // Recursive descent with a sentinel. Only literal integer powers are accepted.
-fn primary(ts: Array[String], i: Int, depth: Int) -> Result[(Expr, Int), String] {
-  if depth > 40 {
+fn primary(ts: Array[String], i: Int, depth: Int, lim: Limits) -> Result[(Expr, Int), String] {
+  if depth > lim.depth || depth > 64 {
     return Err("nesting limit")
   }
   let w = ts[i]
   if w == "(" {
-    let (a, j) = sum_expr(ts, i + 1, depth + 1)?
+    let (a, j) = sum_expr(ts, i + 1, depth + 1, lim)?
     if ts[j] != ")" {
       return Err("missing )")
     }
@@ -58,41 +77,44 @@ fn primary(ts: Array[String], i: Int, depth: Int) -> Result[(Expr, Int), String]
   if ts[i + 1] != "(" {
     return Ok((symbol(w), i + 1))
   }
+  if (w == "pi" || w == "e") && ts[i + 2] == ")" {
+    return Ok((call(w, int(0)), i + 3))
+  }
   if !["sin", "cos", "tan", "sqrt", "abs", "exp", "ln"].contains(w) {
     return Err("unknown function: " + w)
   }
-  let (a, j) = primary(ts, i + 1, depth + 1)?
+  let (a, j) = primary(ts, i + 1, depth + 1, lim)?
   Ok((call(w, a), j))
 }
-fn unary(ts: Array[String], i: Int, d: Int) -> Result[(Expr, Int), String] {
-  if d > 40 {
+fn unary(ts: Array[String], i: Int, d: Int, lim: Limits) -> Result[(Expr, Int), String] {
+  if d > lim.depth || d > 64 {
     return Err("nesting limit")
   }
   if ts[i] == "-" || ts[i] == "+" {
-    let (a, j) = unary(ts, i + 1, d + 1)?
+    let (a, j) = unary(ts, i + 1, d + 1, lim)?
     if ts[i] == "-" {
       return Ok((neg(a), j))
     }
     return Ok((a, j))
   }
-  let (a, j) = primary(ts, i, d)?
+  let (a, j) = primary(ts, i, d, lim)?
   if ts[j] != "^" {
     return Ok((a, j))
   }
   let minus = ts[j + 1] == "-"
   let k = if minus { j + 2 } else { j + 1 }
   let n = ts[k].to_int().ok_or("expected integer exponent")?
-  if n > 64 {
+  if n > lim.exponent || n > 1024 {
     return Err("power limit")
   }
   Ok((pow(a, if minus { -n } else { n }), k + 1))
 }
-fn product(ts: Array[String], i: Int, d: Int) -> Result[(Expr, Int), String] {
-  let (a, j) = unary(ts, i, d)?
+fn product(ts: Array[String], i: Int, d: Int, lim: Limits) -> Result[(Expr, Int), String] {
+  let (a, j) = unary(ts, i, d, lim)?
   let mut out = a
   let mut k = j
   while ts[k] == "*" || ts[k] == "/" {
-    let (b, l) = unary(ts, k + 1, d)?
+    let (b, l) = unary(ts, k + 1, d, lim)?
     if ts[k] == "/" && b == int(0) {
       return Err("division by zero")
     }
@@ -101,22 +123,25 @@ fn product(ts: Array[String], i: Int, d: Int) -> Result[(Expr, Int), String] {
   }
   Ok((out, k))
 }
-fn sum_expr(ts: Array[String], i: Int, d: Int) -> Result[(Expr, Int), String] {
-  let (a, j) = product(ts, i, d)?
+fn sum_expr(ts: Array[String], i: Int, d: Int, lim: Limits) -> Result[(Expr, Int), String] {
+  let (a, j) = product(ts, i, d, lim)?
   let mut out = a
   let mut k = j
   while ts[k] == "+" || ts[k] == "-" {
-    let (b, l) = product(ts, k + 1, d)?
+    let (b, l) = product(ts, k + 1, d, lim)?
     out = if ts[k] == "+" { add(out, b) } else { sub(out, b) }
     k = l
   }
   Ok((out, k))
 }
 pub fn parse(s: String) -> Result[Expr, String] {
-  let ts = tokens(s)?
-  let (e, i) = sum_expr(ts, 0, 0)?
+  parse_with(s, Limits { .. })
+}
+pub fn parse_with(s: String, lim: Limits) -> Result[Expr, String] {
+  let ts = tokens(s, lim)?
+  let (e, i) = sum_expr(ts, 0, 0, lim)?
   if ts[i] != "" {
-    return Err("unexpected token: " + ts[i])
+    return Err("unexpected token " + i.to_string() + ": " + ts[i])
   }
   Ok(e)
 }
@@ -152,6 +177,12 @@ fn render(e: Expr, p: Int, tex: Bool) -> String {
       group(render(a, 4, tex) + "^" + power, p > 3)
     },
     Expr.Call(f, a) => {
+      if a == int(0) && f == "pi" {
+        return if tex { "\\pi" } else { "pi()" }
+      }
+      if a == int(0) && f == "e" {
+        return "e()"
+      }
       let s = render(a, 0, tex)
       if tex && f == "sqrt" {
         return "\\sqrt{" + s + "}"

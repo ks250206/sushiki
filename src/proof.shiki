@@ -1,110 +1,79 @@
-import poly
-import expr.{Expr, int, q, sub, add, subs, symbol, total}
-import poly.{poly, pythagoras}
-import checker.{at, interpolate}
-import syntax.{show}
+import expr.{Expr, q, int, sub, subs, symbol}
+import context.{Given, validate, domain, sample, accepts}
+import evidence.{Verdict, Goal, Proof, Status, apply_rule, unknown, symbols, verify}
 
-pub enum Verdict { Proved, Disproved, Conditional, Unknown }
-pub enum Given { Real, Nonnegative(String), Nonzero(String) }
-pub struct Proof {
-  pub verdict: Verdict,
-  pub steps: Array[String],
-  pub names: Array[String],
-  pub values: Array[Int],
-}
-fn report(v: Verdict, steps: Array[String]) -> Proof {
-  Proof { verdict: v, steps, names: [], values: [] }
-}
-fn variables(e: Expr) -> Array[String] {
-  match e {
-    Expr.Num(_) => [], Expr.Var(x) => [x],
-    Expr.Sum(a, b) => variables(a).concat(variables(b)),
-    Expr.Mul(a, b) => variables(a).concat(variables(b)),
-    Expr.Div(a, b) => variables(a).concat(variables(b)),
-    Expr.Pow(a, _) => variables(a), Expr.Call(_, a) => variables(a),
+fn witnesses(g: Goal, budget: Int) -> Proof {
+  let xs = symbols(g)
+  let mut base: Array[String] = []
+  for x in xs {
+    let d = domain(g.given, x)
+    if accepts(d, q(0)) { base = base.push("0") }
+    else { base = base.push(sample(d).unwrap().format()) }
   }
-}
-fn allowed(h: Given, x: String, n: Int) -> Bool {
-  match h {
-    Real => true, Nonnegative(y) => x != y || n >= 0,
-    Nonzero(y) => x != y || n != 0,
-  }
-}
-fn witness(a: Expr, b: Expr, h: Given, ge: Bool) -> Proof {
-  let mut names: Array[String] = []
-  for v in variables(a).concat(variables(b)) {
-    if !names.contains(v) { names = names.push(v) }
-  }
-  for i in 0..<25 {
-    let mut values: Array[Int] = []
-    let mut steps: Array[String] = []
-    let mut k = i
-    for x in names {
-      let mut n = k % 5 - 2
-      k = k / 5
-      if !allowed(h, x, n) { n = 1 }
-      values = values.push(n)
-      steps = steps.push(x + " = " + n.to_string())
-    }
-    if let Ok(u) = at(a, names, values) {
-      if let Ok(v) = at(b, names, values) {
-        if (ge && u < v) || (!ge && u != v) {
-          return Proof { verdict: Disproved, steps: steps.push("lhs = " + u.format() + ", rhs = " + v.format()), names, values }
-        }
-      }
-    }
-  }
-  report(Unknown, ["no applicable rule"])
-}
-fn special(a: Expr, b: Expr, h: Given) -> Option[Proof] {
-  if pythagoras(a) && b == int(1) {
-    return Some(report(Proved, ["sin²(t) + cos²(t) = 1"]))
-  }
-  match a {
-    Expr.Div(Expr.Var(x), Expr.Var(y)) if x == y && b == int(1) => {
-      let v = if h == Nonzero(x) { Proved } else { Conditional }
-      Some(report(v, [x + " != 0", "cancel equal factors"]))
-    },
-    Expr.Call("sqrt", Expr.Pow(Expr.Var(x), 2)) if b == symbol(x) && h == Nonnegative(x) =>
-    Some(report(Proved, [x + " >= 0", "sqrt(t^2) = abs(t)", "abs(" + x + ") = " + x])),
-    _ => None,
-  }
-}
-pub fn prove_under(a: Expr, b: Expr, h: Given) -> Proof {
-  if let Some(p) = special(a, b, h) {
+  if let Ok(p) = apply_rule(g, "witness", base) {
     return p
   }
-  if let Some(p) = special(b, a, h) {
-    return p
+  if xs.is_empty() {
+    return unknown(g, "no exact witness")
   }
-  if a == b && total(a) {
-    return report(Proved, ["reflexivity"])
-  }
-  if let Ok(left) = poly(a) {
-    if let Ok(right) = poly(b) {
-      if left == right {
-        let normal = show(poly.rebuild(left))
-        return report(Proved, ["lhs -> " + normal, "rhs -> " + normal, "equal coefficients over Q"])
+  for i in 0..<budget {
+    let mut v = base
+    let j = i % xs.len()
+    let pass = i / xs.len()
+    let d = domain(g.given, xs[j])
+    let lo = d.lo.unwrap_or(q(-1))
+    let hi = d.hi.unwrap_or(q(1))
+    let candidates = [q(1), q(-1), lo, hi, (lo + hi) / q(2), q(1) / q(2), q(-1) / q(2)]
+    if pass < candidates.len() {
+      v[j] = candidates[pass].format()
+    } else {
+      // Rotate all axes, so later variables do not freeze at one value.
+      for k in 0..<xs.len() {
+        let t = (pass + k * j + k * k) % 13 - 6
+        if accepts(domain(g.given, xs[k]), q(t)) { v[k] = t.to_string() }
       }
     }
+    if let Ok(p) = apply_rule(g, "witness", v) {
+      return p
+    }
   }
-  witness(a, b, h, false)
+  unknown(g, "no applicable rule / witness budget")
 }
-pub fn prove_equal(a: Expr, b: Expr) -> Proof { prove_under(a, b, Real) }
-
-// Bind the entire transcript to the caller's actual goal and assumptions.
-// Reject altered steps, unsupported goals, and exhausted replay budgets.
+pub fn prove(g: Goal, budget: Int) -> Result[Proof, String] {
+  let _ = validate(g.given)?
+  if budget < 0 || budget > 4096 {
+    return Err("invalid search budget")
+  }
+  let rules = match g.kind {
+    "eq" => ["identity", "trig", "poly", "fraction", "absolute"],
+    "ge" => ["positive"],
+    "sum" => ["induction"],
+    _ => return Err("unknown relation"),
+  }
+  let mut reason = "no applicable rule"
+  for rule in rules {
+    match apply_rule(g, rule, []) {
+      Ok(p) => return Ok(p),
+      Err(s) => if s.contains("budget") { reason = s },
+    }
+  }
+  if g.kind == "sum" || reason.contains("budget") {
+    return Ok(unknown(g, reason))
+  }
+  Ok(witnesses(g, budget))
+}
+fn attempt(g: Goal) -> Proof {
+  match prove(g, 96) { Ok(p) => p, Err(m) => unknown(g, m) }
+}
+pub fn prove_under(a: Expr, b: Expr, h: Given) -> Proof { attempt(Goal { kind: "eq", lhs: a, rhs: b, given: h, .. }) }
+pub fn prove_equal(a: Expr, b: Expr) -> Proof { prove_under(a, b, Given.Real) }
+pub fn prove_ge(a: Expr, b: Expr, h: Given) -> Proof { attempt(Goal { kind: "ge", lhs: a, rhs: b, given: h, .. }) }
+pub fn prove_sum_from(f: Expr, closed: Expr, x: String, start: Int) -> Proof {
+  attempt(Goal { kind: "sum", lhs: f, rhs: closed, variable: x, start, .. })
+}
+pub fn prove_sum(f: Expr, closed: Expr, x: String) -> Proof { prove_sum_from(f, closed, x, 1) }
 pub fn check(a: Expr, b: Expr, h: Given, p: Proof) -> Bool {
-  if p.verdict != Proved || p != prove_under(a, b, h) {
-    return false
-  }
-  if a == b && total(a) {
-    return true
-  }
-  if special(a, b, h).is_some() || special(b, a, h).is_some() {
-    return true
-  }
-  interpolate(Expr.Sum(a, Expr.Mul(int(-1), b))).is_ok()
+  p.verdict == Verdict.Proved && verify(Goal { kind: "eq", lhs: a, rhs: b, given: h, .. }, p) == Status.Valid
 }
 pub fn check_chain(chain: Array[Expr], h: Given, lemmas: Array[Proof]) -> Bool {
   if chain.len() < 2 || lemmas.len() + 1 != chain.len() {
@@ -117,41 +86,14 @@ pub fn check_chain(chain: Array[Expr], h: Given, lemmas: Array[Proof]) -> Bool {
   }
   true
 }
-fn positive_form(a: Expr, h: Given) -> Bool {
-  match a {
-    Expr.Num(c) => c >= q(0),
-    Expr.Var(x) => h == Nonnegative(x),
-    Expr.Sum(x, y) => positive_form(x, h) && positive_form(y, h),
-    Expr.Mul(x, y) => positive_form(x, h) && positive_form(y, h),
-    Expr.Pow(x, n) => n >= 0 && n % 2 == 0 && total(x),
-    Expr.Call("abs", x) => total(x),
-    _ => false,
+
+// The input F gives the telescope f(k) = F(k) - F(k-1).
+pub fn telescope(f: Expr, x: String, start: Int) -> Result[(Goal, Proof), String] {
+  if start < -1000000 || start > 1000000 {
+    return Err("index budget")
   }
-}
-pub fn prove_ge(a: Expr, b: Expr, h: Given) -> Proof {
-  let delta = sub(a, b)
-  if positive_form(delta, h) {
-    return report(Proved, [show(delta), "sum/product of nonnegative terms"])
-  }
-  if let Ok(p) = poly.expand(delta) {
-    if positive_form(p, h) {
-      return report(Proved, [show(p), "nonnegative monomials"])
-    }
-  }
-  witness(a, b, h, true)
-}
-// Prove sum_{k=1}^n f(k) = F(n), for n >= 0, by a base case and a
-// polynomial finite-difference identity. A failed tactic is inconclusive.
-pub fn prove_sum(f: Expr, closed: Expr, x: String) -> Proof {
-  if poly(f).is_err() || poly(closed).is_err() {
-    return report(Unknown, ["expected polynomials"])
-  }
-  let base = subs(closed, x, int(0))
-  let next = add(symbol(x), int(1))
-  let step = sub(subs(closed, x, next), closed)
-  let term = subs(f, x, next)
-  if check(base, int(0), Real, prove_equal(base, int(0))) && check(step, term, Real, prove_equal(step, term)) {
-    return report(Proved, ["F(0) = 0", show(step) + " = " + show(term), "induction on " + x + " >= 0"])
-  }
-  report(Unknown, ["base or step not verified"])
+  let term = sub(f, subs(f, x, sub(symbol(x), int(1))))
+  let closed = sub(f, subs(f, x, int(start - 1)))
+  let g = Goal { kind: "sum", lhs: term, rhs: closed, variable: x, start, .. }
+  Ok((g, prove(g, 0)?))
 }

@@ -9,4 +9,11 @@ fn main() effects { Console } {
   println(p.verdict)
   for line in p.steps { println(line) }
   assert s.check(a, b, s.Given.Real, p)
+
+  let g = s.Goal { kind: "eq", lhs: s.parse("(x^2-1)/(x^2+x)").unwrap(), rhs: s.parse("(x-1)/x").unwrap(), .. }
+  let result = s.prove(g, 64).unwrap()
+  assert result.verdict == s.Verdict.Conditional
+  let data = s.save_proof(result).unwrap()
+  assert s.verify(g, s.load_proof(data).unwrap()) == s.Status.Valid
+  println(result.conditions.join(", "))
 }

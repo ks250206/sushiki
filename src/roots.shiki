@@ -1,0 +1,121 @@
+import poly
+import expr.{Expr, q}
+import std.exact.{Rational}
+import poly.{trim, divide, monic, common, evaluate, admissible, from_coeff, coefficients}
+
+// The polynomial plus an open rational interval identifies one real root.
+// Neither endpoint may be a root. Sign changes are counted exactly.
+pub struct Root { pub lo: Rational, pub hi: Rational, pub multiplicity: Int }
+pub struct Isolation { pub polynomial: Expr, pub roots: Array[Root], pub nonzero: Expr }
+pub struct SignChart { pub roots: Array[Root], pub signs: Array[Int] }
+fn derivative(p: Array[Rational]) -> Array[Rational] {
+  let mut d: Array[Rational] = []
+  for i in 1..<p.len() { d = d.push(q(i) * p[i]) }
+  if d.is_empty() {
+    return [q(0)]
+  }
+  d
+}
+fn chain(p: Array[Rational]) -> Array[Array[Rational]] {
+  let mut a = p
+  let mut b = derivative(a)
+  let mut parts = [a]
+  while b != [q(0)] {
+    parts = parts.push(b)
+    let r = divide(a, b).1
+    a = b
+    let mut v: Array[Rational] = []
+    for c in r { v = v.push(-c) }
+    b = v
+  }
+  parts
+}
+fn sign(x: Rational) -> Int {
+  if x == q(0) { 0 } else if x > q(0) { 1 } else { -1 }
+}
+fn changes(parts: Array[Array[Rational]], x: Rational) -> Int {
+  let mut last = 0
+  let mut n = 0
+  for p in parts {
+    let s = sign(evaluate(p, x))
+    if s != 0 {
+      if last * s < 0 { n += 1 }
+      last = s
+    }
+  }
+  n
+}
+fn split(parts: Array[Array[Rational]], a: Rational, b: Rational, va: Int, vb: Int, depth: Int) -> Result[Array[Root], String] {
+  if va == vb {
+    return Ok([])
+  }
+  if depth > 80 {
+    return Err("root separation budget")
+  }
+  if va - vb == 1 && b - a <= q(1) / q(16) {
+    return Ok([Root { lo: a, hi: b, multiplicity: 1 }])
+  }
+  let mut c = (a + b) / q(2)
+  // Move off an exact root before using c as a new endpoint.
+  while evaluate(parts[0], c) == q(0) { c = (a + c) / q(2) }
+  let vc = changes(parts, c)
+  let left = split(parts, a, c, va, vc, depth + 1)?
+  Ok(left.concat(split(parts, c, b, vc, vb, depth + 1)?))
+}
+fn intervals(p: Array[Rational]) -> Result[Array[Root], String] {
+  if p.len() == 1 {
+    return Ok([])
+  }
+  if p.len() > 33 {
+    return Err("Sturm degree budget")
+  }
+  let mut g = common(p, derivative(p))
+  let distinct = monic(divide(p, g).0)
+  let mut radius = q(2)
+  for c in distinct {
+    if c.abs() + q(1) >= radius { radius = c.abs() + q(2) }
+  }
+  let parts = chain(distinct)
+  let mut roots = split(parts, -radius, radius, changes(parts, -radius), changes(parts, radius), 0)?
+  // gcd(p,p') removes one copy of each distinct factor at each pass.
+  while g.len() > 1 {
+    let next = common(g, derivative(g))
+    let seq = chain(divide(g, next).0)
+    for i in 0..<roots.len() {
+      let r = roots[i]
+      if changes(seq, r.lo) > changes(seq, r.hi) {
+        roots[i] = Root { multiplicity: r.multiplicity + 1, ..r }
+      }
+    }
+    g = next
+  }
+  Ok(roots)
+}
+pub fn isolate(e: Expr, x: String) -> Result[Isolation, String] {
+  let p = admissible(e, x)?
+  Ok(Isolation { polynomial: from_coeff(p, x), roots: intervals(p)?, nonzero: poly.fraction(e).1 })
+}
+// signs[i] is the sign on the open cell before root i, followed by the
+// sign after the last root. The sign at every listed root is zero.
+pub fn sign_chart(e: Expr, x: String) -> Result[SignChart, String] {
+  let p = coefficients(e, x)?
+  let roots = intervals(p)?
+  let mut signs: Array[Int] = []
+  let mut last = q(0)
+  for r in roots {
+    signs = signs.push(sign(evaluate(p, r.lo)))
+    last = r.hi
+  }
+  Ok(SignChart { roots, signs: signs.push(sign(evaluate(p, last))) })
+}
+
+pub fn has_zero(p: Array[Rational], a: Rational, b: Rational) -> Result[Bool, String] {
+  if evaluate(p, a) == q(0) || evaluate(p, b) == q(0) {
+    return Ok(true)
+  }
+  if p.len() > 33 {
+    return Err("Sturm degree budget")
+  }
+  let seq = chain(p)
+  Ok(changes(seq, a) != changes(seq, b))
+}

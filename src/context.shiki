@@ -1,0 +1,117 @@
+import expr.{Expr, q, int, call, neg, add, div, mul, pow}
+import std.exact.{Rational}
+import std.exact
+
+pub enum Given {
+  Real, Nonnegative(String), Nonzero(String), Positive(String), Negative(String),
+  Nonpositive(String), Integer(String), Natural(String), RationalValue(String),
+  Interval(String, Rational, Rational), Exclude(String, Rational), All(Array[Given]),
+}
+pub struct Domain {
+  pub x: String,
+  pub lo: Option[Rational] = None,
+  pub hi: Option[Rational] = None,
+  pub integral: Bool = false,
+  pub rational: Bool = false,
+  pub excluded: Array[Rational] = [],
+}
+fn flatten(h: Given) -> Array[Given] {
+  match h {
+    All(xs) => {
+      let mut out: Array[Given] = []
+      for f in xs { out = out.concat(flatten(f)) }
+      out
+    },
+    Real => [],
+    _ => [h],
+  }
+}
+fn name(f: Given) -> String {
+  match f {
+    Nonnegative(x) => x, Nonzero(x) => x, Positive(x) => x, Negative(x) => x, Nonpositive(x) => x,
+    Integer(x) => x, Natural(x) => x, RationalValue(x) => x, Interval(x, _, _) => x, Exclude(x, _) => x, _ => "",
+  }
+}
+pub fn domain(h: Given, x: String) -> Domain {
+  let mut d = Domain { x, .. }
+  for f in flatten(h) {
+    if name(f) != x { continue }
+    let low = match f { Positive(_) => Some(q(0)), Nonnegative(_) => Some(q(0)), Natural(_) => Some(q(0)), Interval(_, a, _) => Some(a), _ => None }
+    let high = match f { Negative(_) => Some(q(0)), Nonpositive(_) => Some(q(0)), Interval(_, _, a) => Some(a), _ => None }
+    if let Some(a) = low { if a >= d.lo.unwrap_or(a) { d.lo = Some(a) } }
+    if let Some(a) = high { if a <= d.hi.unwrap_or(a) { d.hi = Some(a) } }
+    let omit = match f { Positive(_) => Some(q(0)), Negative(_) => Some(q(0)), Nonzero(_) => Some(q(0)), Exclude(_, a) => Some(a), _ => None }
+    if let Some(a) = omit { if !d.excluded.contains(a) { d.excluded = d.excluded.push(a) } }
+    if f == Integer(x) || f == Natural(x) { d.integral = true }
+    if f == RationalValue(x) || d.integral { d.rational = true }
+  }
+  d
+}
+pub fn accepts(d: Domain, t: Rational) -> Bool {
+  t >= d.lo.unwrap_or(t) && t <= d.hi.unwrap_or(t) && !d.excluded.contains(t) && (!d.integral || t.denominator() == exact.bigint_from_int(1))
+}
+fn ceil(x: Rational) -> Rational {
+  let v = (x.numerator() / x.denominator()).to_rational()
+  if v < x { v + q(1) } else { v }
+}
+pub fn sample(d: Domain) -> Option[Rational] {
+  let mut a = d.lo.unwrap_or(d.hi.unwrap_or(q(0)) - q(1))
+  let b = d.hi.unwrap_or(a + q(2))
+  if a > b {
+    return None
+  }
+  if d.integral {
+    a = ceil(a)
+    if d.lo == None { a = -ceil(-b) }
+  }
+  let n = d.excluded.len() + 2
+  for i in 0..<n {
+    let t = if d.integral {
+      if d.lo == None { a - q(i) } else { a + q(i) }
+    } else { a + (b - a) * q(i) / q(n) }
+    if accepts(d, t) {
+      return Some(t)
+    }
+  }
+  None
+}
+pub fn variables(e: Expr) -> Array[String] {
+  match e {
+    Expr.Num(_) => [], Expr.Var(x) => [x],
+    Expr.Sum(a, b) => variables(a).concat(variables(b)),
+    Expr.Mul(a, b) => variables(a).concat(variables(b)),
+    Expr.Div(a, b) => variables(a).concat(variables(b)),
+    Expr.Pow(a, _) => variables(a), Expr.Call(_, a) => variables(a),
+  }
+}
+pub fn names(h: Given) -> Array[String] {
+  let mut xs: Array[String] = []
+  for f in flatten(h) {
+    if !xs.contains(name(f)) { xs = xs.push(name(f)) }
+  }
+  xs.sorted()
+}
+pub fn validate(h: Given) -> Result[Bool, String] {
+  for x in names(h) {
+    if x == "" || sample(domain(h, x)) == None {
+      return Err("inconsistent assumptions: " + x)
+    }
+  }
+  Ok(true)
+}
+pub fn nonnegative(x: String, h: Given) -> Bool { domain(h, x).lo.unwrap_or(q(-1)) >= q(0) }
+pub fn nonpositive(x: String, h: Given) -> Bool { domain(h, x).hi.unwrap_or(q(1)) <= q(0) }
+pub fn refine(e: Expr, h: Given) -> Expr {
+  match e {
+    Expr.Call("sqrt", Expr.Pow(a, 2)) => refine(call("abs", a), h),
+    Expr.Call("abs", Expr.Var(x)) if nonnegative(x, h) => Expr.Var(x),
+    Expr.Call("abs", Expr.Var(x)) if nonpositive(x, h) => neg(Expr.Var(x)),
+    Expr.Div(Expr.Var(x), Expr.Var(y)) if x == y && !accepts(domain(h, x), q(0)) => int(1),
+    Expr.Sum(a, b) => add(refine(a, h), refine(b, h)),
+    Expr.Mul(a, b) => mul(refine(a, h), refine(b, h)),
+    Expr.Div(a, b) => div(refine(a, h), refine(b, h)),
+    Expr.Pow(a, n) => pow(refine(a, h), n),
+    Expr.Call(f, a) => call(f, refine(a, h)),
+    _ => e,
+  }
+}

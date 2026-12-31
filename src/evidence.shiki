@@ -1,0 +1,295 @@
+import expr
+// Small, deterministic rule checker. No search, sampling or calls to proof.shiki.
+import expr.{Expr, int, q, sub, mul, add, subs, symbol, total}
+import context.{Given, domain, accepts, validate, nonnegative, nonpositive, variables, refine}
+import context
+import poly
+import roots
+import bounds
+import syntax.{show}
+import checker.{interpolate, at}
+import std.exact
+import std.exact.{Rational}
+
+pub enum Verdict { Proved, Disproved, Conditional, Unknown }
+pub enum Status { Valid, Invalid, Unsupported, BudgetExceeded }
+pub struct Goal {
+  pub kind: String,
+  pub lhs: Expr,
+  pub rhs: Expr,
+  pub given: Given = Given.Real,
+  pub variable: String = "n",
+  pub start: Int = 1,
+}
+pub struct Proof {
+  pub verdict: Verdict,
+  pub steps: Array[String],
+  pub names: Array[String] = [],
+  pub values: Array[Int] = [],
+  pub points: Array[String] = [],
+  pub target: String = "",
+  pub rule: String = "",
+  pub conditions: Array[String] = [],
+  pub refs: Array[Int] = [],
+  pub version: Int = 2,
+}
+
+// Prefix encoding with lengths keeps the target unambiguous even for manually
+// constructed variables. It does not rely on pretty-printing or evaluation.
+fn field(t: String) -> String { t.len().to_string() + ":" + t }
+fn tree(e: Expr) -> String {
+  match e {
+    Expr.Var(x) => "V" + field(x), Expr.Num(c) => "N" + field(c.format()),
+    Expr.Sum(a, b) => "+" + tree(a) + tree(b), Expr.Mul(a, b) => "*" + tree(a) + tree(b),
+    Expr.Div(a, b) => "/" + tree(a) + tree(b), Expr.Pow(a, n) => "^" + field(n.to_string()) + tree(a),
+    Expr.Call(f, a) => "F" + field(f) + tree(a),
+  }
+}
+fn endpoint(t: Option[Rational]) -> String { match t { Some(v) => v.format(), None => "*" } }
+pub fn target(g: Goal) -> String {
+  let mut key = field(g.kind) + field(g.variable) + field(g.start.to_string()) + tree(g.lhs) + tree(g.rhs)
+  for x in context.names(g.given) {
+    let d = domain(g.given, x)
+    let mut omitted: Array[String] = []
+    for r in d.excluded { omitted = omitted.push(r.format()) }
+    key += field(x) + field(endpoint(d.lo)) + field(endpoint(d.hi)) + field(d.integral.to_string()) + field(d.rational.to_string()) + field(omitted.sorted().join(","))
+  }
+  key
+}
+pub fn unknown(g: Goal, msg: String) -> Proof { Proof { target: target(g), verdict: Unknown, steps: [msg], .. } }
+fn record(g: Goal, rule: String, lines: Array[String], conditions: Array[String]) -> Proof {
+  let mut refs: Array[Int] = []
+  for i in 0..<lines.len() { refs = refs.push(i - 1) }
+  Proof { target: target(g), rule, steps: lines, refs, conditions, verdict: if conditions.is_empty() { Proved } else { Conditional }, .. }
+}
+
+pub fn symbols(g: Goal) -> Array[String] {
+  let mut out = context.names(g.given)
+  for x in variables(g.lhs).concat(variables(g.rhs)) {
+    if !out.contains(x) { out = out.push(x) }
+  }
+  out
+}
+fn counter(g: Goal, points: Array[String]) -> Result[Proof, String] {
+  let xs = symbols(g)
+  if xs.len() != points.len() {
+    return Err("wrong arity")
+  }
+  let mut values: Array[Rational] = []
+  let mut ints: Array[Int] = []
+  let mut steps: Array[String] = []
+  for i in 0..<xs.len() {
+    let v = exact.rational(points[i])?
+    if v.format() != points[i] || !accepts(domain(g.given, xs[i]), v) {
+      return Err("inadmissible witness")
+    }
+    values = values.push(v)
+    if let Some(n) = points[i].to_int() { ints = ints.push(n) }
+    steps = steps.push(xs[i] + " = " + points[i])
+  }
+  let u = at(g.lhs, xs, values)?
+  let v = at(g.rhs, xs, values)?
+  if u == v || (g.kind == "ge" && u >= v) {
+    return Err("not a witness")
+  }
+  let p = record(g, "witness", steps.push("lhs = " + u.format() + ", rhs = " + v.format()), [])
+  if ints.len() != points.len() { ints = [] }
+  Ok(Proof { verdict: Disproved, names: xs, points, values: ints, ..p })
+}
+fn polynomial(a: Expr, b: Expr) -> Result[String, String] {
+  let e = Expr.Sum(a, Expr.Mul(int(-1), b))
+  match interpolate(e) {
+    Ok(n) => Ok("exact interpolation: " + n.to_string()),
+    Err("nonzero") => Err("different polynomials"),
+    _ => {
+      let left = poly.poly(a)?
+      let right = poly.poly(b)?
+      if left != right {
+        return Err("different coefficients")
+      }
+      Ok("coefficients: " + show(poly.rebuild(left)))
+    },
+  }
+}
+fn nz(e: Expr, h: Given) -> Bool {
+  if let Expr.Mul(a, b) = e {
+    return nz(a, h) && nz(b, h)
+  }
+  if let Expr.Pow(a, n) = e { if n > 0 {
+    return nz(a, h)
+  }
+  }
+  let xs = variables(e)
+  let x = if xs.is_empty() { "" } else { xs[0] }
+  if let Ok(c) = poly.coefficients(e, x) {
+    if c.len() == 1 {
+      return c[0] != q(0)
+    }
+    if c.len() == 2 {
+      return !accepts(domain(h, x), -c[0] / c[1])
+    }
+    if c.len() == 3 {
+      let d = c[1] * c[1] - q(4) * c[2] * c[0]
+      if d < q(0) {
+        return true
+      }
+      if let Ok(rs) = poly.solve(e, x) {
+        for r in rs {
+          if let Expr.Num(v) = r { if accepts(domain(h, x), v) {
+            return false
+          }
+          }
+          else {
+            return false
+          }
+        }
+        return true
+      }
+    }
+  }
+  false
+}
+fn positive_form(e: Expr, h: Given) -> Bool {
+  match e {
+    Expr.Num(c) => c >= q(0),
+    Expr.Var(x) => nonnegative(x, h),
+    Expr.Sum(a, b) => positive_form(a, h) && positive_form(b, h),
+    Expr.Mul(a, b) => positive_form(a, h) && positive_form(b, h),
+    Expr.Pow(a, n) => n >= 0 && n % 2 == 0 && total(a),
+    Expr.Call("abs", a) => total(a),
+    _ => false,
+  }
+}
+fn ge(g: Goal, delta: Expr) -> Result[Proof, String] {
+  if positive_form(delta, g.given) {
+    return Ok(record(g, "positive", [show(delta), "sum/product of nonnegative terms"], []))
+  }
+  let p = poly.expand(delta)?
+  if positive_form(p, g.given) {
+    return Ok(record(g, "positive", [show(p), "nonnegative monomials"], []))
+  }
+  let xs = variables(p)
+  if xs.is_empty() {
+    return Err("negative constant")
+  }
+  // A direct certificate for the two-variable square (x +/- y)^2.
+  let mut pair: Array[String] = []
+  for v in xs { if !pair.contains(v) { pair = pair.push(v) } }
+  if pair.len() == 2 {
+    for k in [-1, 1] {
+      let base = add(symbol(pair[0]), mul(int(k), symbol(pair[1])))
+      let square = expr.pow(base, 2)
+      if let Ok(method) = polynomial(p, square) {
+        return Ok(record(g, "positive", [show(p) + " = " + show(square), method, "square >= 0"], []))
+      }
+    }
+  }
+  let x = xs[0]
+  let c = poly.coefficients(p, x)?
+  let d = domain(g.given, x)
+  if c.len() == 2 {
+    let end = if c[1] > q(0) { d.lo } else { d.hi }
+    if let Some(t) = end {
+      if poly.evaluate(c, t) >= q(0) {
+        return Ok(record(g, "positive", ["linear bound at " + t.format()], []))
+      }
+    }
+  }
+  if c.len() == 3 && c[2] > q(0) {
+    let h = c[1] / (q(2) * c[2])
+    let k = c[0] - c[2] * h * h
+    if k >= q(0) {
+      return Ok(record(g, "positive", [show(p), c[2].format() + "*(" + x + " + " + h.format() + ")^2 + " + k.format(), "square and remainder >= 0"], []))
+    }
+  }
+  let chart = roots.sign_chart(p, x)?
+  if !chart.signs.contains(-1) {
+    return Ok(record(g, "positive", [show(p), "Sturm: no negative cell"], []))
+  }
+  Err("sign inconclusive")
+}
+fn induction(g: Goal) -> Result[Proof, String] {
+  if g.start < -1000000 || g.start > 1000000 || g.given != Given.Real {
+    return Err("unsupported induction domain")
+  }
+  let _ = poly.poly(g.lhs)?
+  let _ = poly.poly(g.rhs)?
+  let x = g.variable
+  let base = subs(g.rhs, x, int(g.start - 1))
+  let next = add(symbol(x), int(1))
+  let step = sub(subs(g.rhs, x, next), g.rhs)
+  let term = subs(g.lhs, x, next)
+  let b = polynomial(base, int(0))?
+  let s = polynomial(step, term)?
+  Ok(record(g, "induction", ["F(" + (g.start - 1).to_string() + ") = 0 / " + b, show(step) + " = " + show(term) + " / " + s, "induction on " + x], []))
+}
+pub fn apply_rule(g: Goal, rule: String, points: Array[String]) -> Result[Proof, String] {
+  if g.kind == "sum" && rule == "induction" {
+    return induction(g)
+  }
+  if g.kind != "eq" && g.kind != "ge" {
+    return Err("unknown relation")
+  }
+  if rule == "witness" {
+    return counter(g, points)
+  }
+  let a = g.lhs
+  let b = g.rhs
+  if g.kind == "ge" && rule == "positive" {
+    return ge(g, sub(a, b))
+  }
+  if g.kind != "eq" {
+    return Err("wrong relation")
+  }
+  if rule == "identity" && a == b && total(a) {
+    return Ok(record(g, rule, ["reflexivity"], []))
+  }
+  if rule == "trig" && ((poly.pythagoras(a) && b == int(1)) || (poly.pythagoras(b) && a == int(1))) {
+    return Ok(record(g, rule, ["sin²(t) + cos²(t) = 1"], []))
+  }
+  // sqrt(t^2) is defined for all real t, even though sqrt itself is partial.
+  if rule == "absolute" && refine(a, g.given) == refine(b, g.given) && total(refine(a, g.given)) {
+    return Ok(record(g, rule, ["sqrt(t^2) = abs(t)", show(refine(a, g.given))], []))
+  }
+  if rule == "poly" {
+    let method = polynomial(a, b)?
+    return Ok(record(g, rule, [show(a) + " = " + show(b), method], []))
+  }
+  if rule == "fraction" {
+    let (u, v) = poly.fraction(a)
+    let (r, s) = poly.fraction(b)
+    let mut needs: Array[String] = []
+    for d in [v, s] {
+      if poly.poly(d)?.is_empty() {
+        return Err("empty domain")
+      }
+      if !nz(d, g.given) && !needs.contains(show(d)) { needs = needs.push(show(d)) }
+    }
+    let left = Expr.Mul(u, s)
+    let right = Expr.Mul(r, v)
+    let method = polynomial(left, right)?
+    let mut lines: Array[String] = []
+    for d in needs { lines = lines.push(d + " != 0") }
+    return Ok(record(g, rule, lines.push(show(left) + " = " + show(right)).push(method), needs))
+  }
+  Err("inapplicable rule")
+}
+
+pub fn verify(g: Goal, p: Proof) -> Status {
+  if p.version != 2 || !["identity", "trig", "absolute", "poly", "fraction", "positive", "witness", "induction"].contains(p.rule) {
+    return Unsupported
+  }
+  if validate(g.given).is_err() || p.target != target(g) {
+    return Invalid
+  }
+  for i in 0..<p.refs.len() { if i > 0 && !bounds.prior(p.refs[i], i) {
+    return Invalid
+  }
+  }
+  match apply_rule(g, p.rule, p.points) {
+    Ok(expected) => if expected == p { Valid } else { Invalid },
+    Err(msg) => if msg.contains("budget") { BudgetExceeded } else { Invalid },
+  }
+}
+pub fn save_proof(p: Proof) -> Result[String, String] { Json.encode(p) }
+pub fn load_proof(s: String) -> Result[Proof, String] { Json.decode(s) }
