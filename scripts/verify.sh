@@ -9,6 +9,7 @@ shiki test
 shiki prove src/bounds.shiki
 (cd validation/property && shiki lock && shiki test --frontend stage0)
 shiki run examples/guide --frontend stage0
+mkdir -p docs
 shiki build examples/playground --target js --frontend stage0 -o docs/engine.mjs
 python3 scripts/compare.py
 node scripts/bench.mjs

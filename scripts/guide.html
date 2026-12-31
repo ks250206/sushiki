@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>sushiki（数式）公式ガイド | Shiki の記号計算と証明</title>
+<meta name="description" content="Shiki の記号計算ライブラリ sushiki。展開、微分、積分、恒等式の証明をブラウザで試せます。">
+<link rel="stylesheet" href="katex/katex.min.css"><link rel="stylesheet" href="guide.css">
+<script defer src="katex/katex.min.js"></script><script defer src="guide.js"></script>
+</head>
+<body id="top">
+<header><div class="bar">
+<a class="logo" href="#top"><b>式</b>sushiki</a><span>公式ガイド</span>
+<nav><a href="#play">試す</a><a href="#proof">証明</a><a href="#api">API</a><a href="https://github.com/ks250206/sushiki">GitHub ↗</a></nav>
+</div></header>
+<main>
+<section class="hero">
+<div><p class="eyebrow">SHIKI / SYMBOLIC MATH · v0.1.0</p>
+<h1>数式を変形し、<br>等しさを証明する。</h1>
+<p>sushiki（数式）は Shiki の記号計算ライブラリです。<br>分数のまま計算し、恒等式を厳密に調べられます。</p>
+<a class="cta" href="#start">導入ガイド <span>↓</span></a><a href="#play">ブラウザで試す ↓</a></div>
+<svg viewBox="0 0 430 310" role="img" aria-label="放物線 y=x² と x=1 における接線 y=2x−1">
+<defs><pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse" x="24" y="6"><path d="M32 0H0V32" fill="none" stroke="#bfcfc6" stroke-width="1"/></pattern></defs>
+<rect x="24" y="6" width="384" height="288" fill="url(#grid)"/>
+<path d="M15 230H419l-7-4m7 4-7 4M184 304V0l-4 7m4-7 4 7" fill="none" stroke="#366052" stroke-width="1.4"/>
+<path d="M72 34Q184 426 296 34" stroke="#155d4d" stroke-width="3.6" fill="none"/>
+<path d="M188 286 319 24" stroke="#c35432" stroke-width="2.6"/>
+<path d="M184 166H248V230" stroke="#546c5e" stroke-dasharray="4 5" fill="none"/>
+<circle cx="248" cy="166" r="6" fill="#c35432" stroke="#fffdf8" stroke-width="2"/>
+<g font-family="Georgia,serif" font-size="19" font-style="italic" fill="#23473c"><text x="25" y="74">y = x²</text><text x="298" y="118" fill="#ab4022">y = 2x − 1</text><text x="405" y="253">x</text><text x="164" y="23">y</text><text x="265" y="172" font-size="16">(1, 1)</text><text x="164" y="250" font-size="15">0</text></g>
+</svg></section>
+<section id="play" class="lab">
+<div class="title"><h2>数式を試す</h2><small>ブラウザ内で計算 · 入力の送信なし</small></div>
+<div class="presets">
+<button data-op="expand">展開</button><button data-op="diff">微分</button><button data-op="prove">恒等式</button><button data-op="prove" data-lhs="sqrt(x^2)" data-rhs="x">反例を探す</button><button data-op="sum">数学的帰納法</button>
+</div>
+<div class="work">
+<form id="calc">
+<div class="row"><label>操作<select id="mode"><option value="expand">展開</option><option value="simplify">簡約</option><option value="factor">因数分解</option><option value="diff">微分（x）</option><option value="integrate">不定積分（x）</option><option value="series">5 次までのマクローリン展開</option><option value="solve">方程式（入力式 = 0）</option><option value="prove">等式の証明</option><option value="ge">不等式の証明</option><option value="sum">和の公式の証明</option></select></label>
+<label id="hyp">仮定<select id="given"><option value="real">実数全体</option><option value="positive">x ≥ 0</option><option value="nonzero">x ≠ 0</option></select></label></div>
+<label><span id="lhs-label">数式</span><input id="left" maxlength="512" autocomplete="off" spellcheck="false" required></label>
+<label id="rhs" hidden><span id="rhs-label">右辺</span><input id="right" maxlength="512" autocomplete="off" spellcheck="false"></label>
+<button type="submit">実行する <span>→</span></button></form>
+<div class="paper"><div class="eyebrow">RESULT</div><div id="math"></div><pre id="output" aria-live="polite">読み込み中…</pre></div>
+</div>
+<p class="hint">積は <code>2*x</code>、べき乗は <code>x^2</code>、分数は <code>1/3</code> と入力します。「反例を探す」を選び、仮定を x ≥ 0 に変更してみてください。</p>
+</section>
+<div class="book">
+<aside><nav><b>ガイド</b><a href="#start">01　導入と最初の式</a><a href="#algebra">02　式変形と求解</a><a href="#analysis">03　微積分と行列</a><a href="#proof">04　証明と反例</a><a href="#api">05　API 一覧</a><a href="#limits">06　制限と検証</a></nav></aside>
+<article>
+<section id="start"><div class="eyebrow">01 &nbsp; GET STARTED</div><h2>導入と最初の式</h2>
+<p><a href="https://github.com/ks250206/shiki-lang/releases/tag/v0.14.3">Shiki 0.14.3</a> の CLI を用意し、プロジェクトのルートで依存関係を追加します。ライブラリの実行に Python は不要です。</p>
+<pre>shiki add sushiki --git https://github.com/ks250206/sushiki.git --tag v0.1.0
+shiki lock</pre>
+<p>次のコードを <code>src/main.shiki</code> に保存し、<code>shiki run</code> で実行します。両辺を展開して比較し、最後に別の方法で等式を再検査します。</p>
+<pre>@@EXAMPLE@@</pre>
+<p>微分の結果は <code>3*x^2 + 6*x + 3</code>、判定は <code>Proved</code> です。ここでは定数の入力なので <code>unwrap()</code> を使いました。利用者の入力は <code>Result</code> のエラーを処理してください。</p>
+<h3>SymPy からの対応表</h3>
+<table><thead><tr><th>SymPy</th><th>sushiki</th></tr></thead><tbody>
+<tr><td>Symbol("x")</td><td>s.symbol("x")</td></tr><tr><td>Rational(1, 3)</td><td>s.div(s.int(1), s.int(3))</td></tr>
+<tr><td>f.subs(x, 2)</td><td>s.subs(f, "x", s.int(2))</td></tr>
+<tr><td>f.evalf(subs={x: 2})</td><td>s.evalf(f, "x", 2.0)</td></tr>
+<tr><td>diff(f, x)</td><td>s.diff(f, "x")</td></tr>
+<tr><td>solve(f, x)</td><td>s.solve(f, "x")</td></tr>
+<tr><td>latex(f)</td><td>s.latex(f)</td></tr></tbody></table>
+<p>変数名には英字・数字・アンダースコアが使えます。先頭は数字以外です。<code>pi</code> と <code>e</code> も変数です。小数は分数に直し、関数は sin、cos、tan、exp、ln、sqrt、abs から選びます。</p></section>
+<section id="algebra"><div class="eyebrow">02 &nbsp; ALGEBRA</div><h2>式変形と求解</h2>
+<p>多項式は変数の順をそろえ、同じ単項式の係数を有理数で足し合わせます。<code>expand</code> は対応外の式でエラーを返し、<code>simplify</code> は部分式の簡約も試みます。</p>
+<pre>let f = s.parse("x^2 - 5*x + 6").unwrap()
+let g = s.factor(f, "x").unwrap()
+let roots = s.solve(f, "x").unwrap()
+assert roots == [s.int(2), s.int(3)]</pre>
+<p>因数分解と厳密な求解は有理数係数の一変数二次式までです。実数解がなければ <code>solve</code> は空配列、恒等的に 0 ならエラーを返します。近似解には符号が変わる区間を指定して <code>bisect</code> を使います。停止条件は残差の絶対値です。</p>
+<h3>約分する前の条件を残す</h3>
+<div data-tex="\frac{x^2-1}{x-1}=x+1 \quad (x\ne 1)"></div>
+<p><code>together</code> は通分します。<code>cancel</code> は多項式の除算で余りが 0 のとき、商を <code>value</code>、0 であってはならない元の分母を <code>nonzero</code> に返します。値を使うときは条件も一緒に保管します。</p></section>
+<section id="analysis"><div class="eyebrow">03 &nbsp; ANALYSIS</div><h2>微積分と行列</h2>
+<p><code>diff</code> は指定した変数以外を定数として扱います。積・商・合成関数の微分に対応します。導関数は元の式と微分規則が定義される範囲で使います。</p>
+<div data-tex="\frac{d}{dx}(x^2\sin x)=2x\sin x+x^2\cos x"></div>
+<pre>let f = s.parse("x^2").unwrap()
+let area = s.definite(f, "x", 0, 1).unwrap()
+assert s.show(area) == "1/3"</pre>
+<p><code>integrate</code> は多項式、整数べき、1/x、一次式を引数とする sin・cos・exp などの原始関数を一つ返します。積分定数は省略します。<code>definite</code> は整数の端点を受け取り、連続性を確認できないときは計算を断ります。</p>
+<h3>目的別の使い方</h3>
+<ul><li><code>limit</code> は代入できる連続式、有理式の除去可能な特異点、原点での sin(x)/x を扱います。</li>
+<li><code>taylor(e, "x", 0, 5)</code> は 0 を中心に 5 次までを返します。剰余項は含めません。</li>
+<li><code>ode_linear(a, b, y0, "t")</code> は整数係数の y′ = ay + b、y(0) = y0 を解きます。</li>
+<li><code>laplace</code> は片側変換です。t の非負整数べき、sin(kt)、cos(kt) は Re(s) &gt; 0、exp(kt) は Re(s) &gt; k で使います。和は各項の条件をすべて満たす必要があります。</li>
+<li><code>gradient</code>、<code>divergence</code>、<code>curl</code> は直交座標での勾配、発散、回転を求めます。回転は 3 次元です。</li></ul>
+<h3>連立方程式を解く</h3>
+<pre>let a = [[s.int(2), s.int(1)], [s.int(1), s.int(2)]]
+let b = [s.int(4), s.int(5)]
+assert s.linear_solve(a, b).unwrap() == [s.int(1), s.int(2)]</pre>
+<p>行列式、逆行列、連立一次方程式は 1〜4 次の正方行列に対応します。記号を含む逆行列と解には det(A) ≠ 0 が必要です。<code>eigenvalues</code> は 2 次正方行列の実固有値を重複込みで返します。記号を含む場合は判別式が非負の範囲で使います。</p></section>
+<section id="proof"><div class="eyebrow">04 &nbsp; PROOFS</div><h2>証明と反例</h2>
+<p>実数 x に対して √(x²) は |x| です。x が負のときは x と一致しません。非負の仮定を付けて二つの結果を比較します。</p>
+<pre>let x = s.symbol("x")
+let a = s.parse("sqrt(x^2)").unwrap()
+let p = s.prove_equal(a, x)
+assert p.verdict == s.Verdict.Disproved
+let h = s.Given.Nonnegative("x")
+let q = s.prove_under(a, x, h)
+assert s.check(a, x, h, q)</pre>
+<a class="try" href="#play" data-op="prove" data-lhs="sqrt(x^2)" data-rhs="x">この例を試す ↑</a>
+<table><tr><th>判定</th><th>読み方</th></tr>
+<tr><td>Proved</td><td>対応する規則で成立。steps で根拠を確認。</td></tr>
+<tr><td>Disproved</td><td>厳密な反例あり。names と values が代入の組。</td></tr>
+<tr><td>Conditional</td><td>追加条件が必要。例は x/x = 1 で x ≠ 0。</td></tr>
+<tr><td>Unknown</td><td>対応する規則や反例が見つからない。真偽は未確定。</td></tr></table>
+<h3>どう再検査するのか</h3>
+<p><code>prove_equal</code> は多項式の係数を比較します。<code>check</code> は判定・手順を再計算し、一般の多項式恒等式にはさらに独立した補間検査を行います。差の次数が高々 d なら、各変数について 0 から d の全組み合わせで差が厳密に 0 になることを確認します。一変数の非零多項式が次数より多くの根を持てないことを各変数に適用した検査です。</p>
+<p>格子点が 512 を超える場合などは再検査が false でも反証とは限りません。同一の全域式、三角恒等式、仮定付きの平方根・約分には個別の規則を使います。<code>check_chain</code> は途中式の隣同士を補題として順に検査します。<code>prove_ge</code> は非負な項の和・積や偶数乗などを扱います。</p>
+<h3>有限和を帰納法で証明する</h3>
+<div data-tex="\sum_{k=1}^{n}k=\frac{n(n+1)}{2}"></div>
+<pre>let f = s.symbol("n")
+let sum = s.parse("n*(n+1)/2").unwrap()
+assert s.prove_sum(f, sum, "n").verdict == s.Verdict.Proved</pre>
+<p>多項式 F について F(0) = 0 と F(n+1) − F(n) = f(n+1) の両方を再検査します。これで非負整数 n に対する和の公式を示せます。</p>
+<a class="try" href="#play" data-op="sum">帰納法を試す ↑</a></section>
+<section id="api"><div class="eyebrow">05 &nbsp; REFERENCE</div><h2>API 一覧</h2>
+<p>公開する関数と型をソースから生成しています。<code>Expr</code> は数式を保持する再帰的な型です。</p>@@API@@</section>
+<section id="limits"><div class="eyebrow">06 &nbsp; VERIFICATION</div><h2>制限と検証</h2>
+<p>入力は 2,048 文字、192 トークン、整数指数は −64〜64 までです。多項式の展開は次数 64、128 項、積の一段で 2,048 組が上限です。0⁰ は多項式の規約に従い 1 とします。数値近似には F64、厳密演算には Shiki のサイズ上限付き Rational を使用します。巨大な式では上限超過や実行時エラーが起こり得ます。</p>
+<p>証明は sushiki の代数規則による判定です。<code>shiki prove src/bounds.shiki</code> では、格子点数の計算が契約を満たすことを Z3 を信頼する設定で別途検証します。ライブラリ全体の形式検証は行っていません。</p>
+<p><a href="https://github.com/ks250206/sushiki/actions">CI の記録</a> には、単体テスト、akashi による 64 回の性質検査、SymPy との 34 件の比較、JavaScript 版の処理時間の中央値を掲載しています。再現手順は <a href="https://github.com/ks250206/sushiki#検証">README</a> にあります。</p>
+</section>
+<footer>sushiki v0.1.0　·　MIT　·　<a href="https://github.com/ks250206/sushiki/issues">不具合を報告</a>　·　<a href="#top">上へ ↑</a></footer>
+</article></div></main></body></html>

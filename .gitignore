@@ -3,3 +3,6 @@
 /docs/engine.mjs*
 **/target/
 /validation/property/shiki.lock
+/scripts/node_modules/
+/docs/katex/
+/docs/index.html
