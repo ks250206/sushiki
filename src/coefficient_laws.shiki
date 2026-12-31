@@ -1,0 +1,34 @@
+// Exact bounded integer representatives. The contracts use cross products
+// so they do not depend on the choice of reduced numerator/denominator.
+pub fn derivative_term(p: Int, q: Int, n: Int) -> (Int, Int)
+  requires p >= -10000 && p <= 10000
+  requires q > 0 && q <= 10000
+  requires n >= 1 && n <= 4096
+  ensures result.1 > 0
+  ensures result.0 * q == p * result.1 * n
+{
+  (n * p, q)
+}
+
+pub fn primitive_term(p: Int, q: Int, n: Int) -> (Int, Int)
+  requires p >= -10000 && p <= 10000
+  requires q > 0 && q <= 10000
+  requires n >= 0 && n < 4096
+  ensures result.1 > 0
+  ensures result.0 * (n + 1) * q == p * result.1
+{
+  (p, q * (n + 1))
+}
+
+// Choose the leading term so subtracting its product with the divisor
+// cancels the current leading coefficient, including negative divisors.
+pub fn leading_term(p: Int, q: Int, u: Int, v: Int) -> (Int, Int)
+  requires p >= -1000 && p <= 1000
+  requires q >= 1 && q <= 1000
+  requires u >= -1000 && u <= 1000 && u != 0
+  requires v >= 1 && v <= 1000
+  ensures result.1 > 0
+  ensures p * result.1 * v - result.0 * u * q == 0
+{
+  if u < 0 { (-p * v, -u * q) } else { (p * v, u * q) }
+}

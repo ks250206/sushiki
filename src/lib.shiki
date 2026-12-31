@@ -5,10 +5,10 @@ pub import roots.{SolutionSet, solve_set, Root, Isolation, SignChart, isolate, s
 pub import matrix.{rref, rank, charpoly, det, inverse, matmul, linear_solve, eigenvalues}
 pub import calculus.{Transform, laplace_with_domain, Limit, limit_side, limit_infinity, diff_n, definite_q, diff, integrate, definite, taylor, limit, ode_linear, laplace, gradient, divergence, curl, bisect}
 pub import evidence.{Goal, Proof, Verdict, Status, verify, save_proof, load_proof}
-pub import proof.{telescope, prove, prove_sum_from, prove_equal, prove_under, prove_ge, prove_sum, check, check_chain}
+pub import proof.{prove_derivative, prove_primitive, prove_division, division_goal, telescope, prove, prove_sum_from, prove_equal, prove_under, prove_ge, prove_sum, check, check_chain}
 pub import expr.{Expr, int, symbol, add, sub, mul, div, pow, neg, call, sin, cos, sqrt, exp, subs, substitute, evalf}
 pub import syntax.{parse, parse_with, Limits, show, latex}
-pub import poly.{expand, simplify, together, solve, factor, apart, cancel, Reduction}
+pub import poly.{div_rem, expand, simplify, together, solve, factor, apart, cancel, Reduction}
 @test fn smoke() {
   let e = parse("x^2 + 1/3").unwrap()
   assert show(e) == "x^2 + 1/3"
@@ -261,4 +261,86 @@ fn read(t: String) -> Expr { parse(t).unwrap() }
   assert 1 / x == read("1/x")
   assert -x / 2 == read("-x/2")
   assert x / x != int(1)
+}
+
+@test fn coefficient_proofs() {
+  let f = read("(t-1)^3/7")
+  let d = read("3*(t-1)^2/7")
+  let g = Goal { kind: "derivative", lhs: f, rhs: d, variable: "t", .. }
+  let p = prove_derivative(f, d, "t")
+  assert p.verdict == Verdict.Proved
+  assert verify(g, load_proof(save_proof(p).unwrap()).unwrap()) == Status.Valid
+  assert verify(Goal { variable: "x", ..g }, p) == Status.Invalid
+  assert verify(g, Proof { rule: "primitive", ..p }) == Status.Invalid
+  assert prove_primitive(d, f + 42, "t").verdict == Verdict.Proved
+  assert prove_primitive(d, f + symbol("t"), "t").verdict == Verdict.Disproved
+  assert prove_derivative(int(7), int(0), "x").verdict == Verdict.Proved
+  assert prove_primitive(int(0), int(7), "x").verdict == Verdict.Proved
+  let bad = Goal { rhs: d + read("t^8"), ..g }
+  let mismatch = prove(bad, 0).unwrap()
+  assert mismatch.verdict == Verdict.Disproved
+  assert mismatch.steps[1].contains("b[8]")
+  assert verify(bad, mismatch) == Status.Valid
+  assert verify(bad, Proof { verdict: Verdict.Proved, ..mismatch }) == Status.Invalid
+}
+@test fn coefficient_fallbacks() {
+  let f = read("999999999999999999999*x^2/10001")
+  let d = read("1999999999999999999998*x/10001")
+  assert prove_derivative(f, d, "x").verdict == Verdict.Proved
+  assert prove_primitive(d, f, "x").verdict == Verdict.Proved
+  assert prove_derivative(read("sin(x)"), read("cos(x)"), "x").verdict == Verdict.Unknown
+  assert prove_primitive(read("x*y"), int(0), "x").verdict == Verdict.Unknown
+  assert prove_derivative(read("x/x"), int(0), "x").verdict == Verdict.Unknown
+  let g = Goal { kind: "primitive", lhs: int(1), rhs: int(0), variable: "x", given: Given.Nonnegative("x"), .. }
+  assert prove(g, 10).unwrap().verdict == Verdict.Unknown
+}
+@test fn exact_division() {
+  let f = read("x^3+1/2")
+  let d = read("-2*x/3+2/3")
+  let (u, r) = div_rem(f, d, "x").unwrap()
+  assert r == read("3/2")
+  assert prove_equal(u, read("-3*(x^2+x+1)/2")).verdict == Verdict.Proved
+  let g = division_goal(f, d, u, r, "x")
+  let p = prove_division(f, d, u, r, "x")
+  assert p.verdict == Verdict.Proved
+  assert verify(g, load_proof(save_proof(p).unwrap()).unwrap()) == Status.Valid
+  assert verify(Goal { remainder: Some(int(0)), ..g }, p) == Status.Invalid
+  assert verify(Goal { divisor: Some(int(1)), ..g }, p) == Status.Invalid
+  assert verify(g, Proof { steps: ["forged"], ..p }) == Status.Invalid
+  let same_value = division_goal(f, d, u - 1, r + d, "x")
+  let high = prove(same_value, 0).unwrap()
+  assert high.verdict == Verdict.Disproved
+  assert verify(same_value, high) == Status.Valid
+  assert prove_division(f, d, u, int(0), "x").verdict == Verdict.Disproved
+}
+@test fn division_edges() {
+  let x = symbol("x")
+  assert div_rem(x, x - x, "x").is_err()
+  assert div_rem(x, symbol("y"), "x").is_err()
+  assert div_rem(x, pow(x, 2), "x").unwrap() == (int(0), x)
+  assert div_rem(int(0), int(2), "x").unwrap() == (int(0), int(0))
+  assert prove_division(x, int(0), int(1), x, "x").verdict == Verdict.Unknown
+  assert prove_division(x, int(2), read("x/2"), int(0), "x").verdict == Verdict.Proved
+  assert prove_division(x, int(2), read("(x-1)/2"), int(1), "x").verdict == Verdict.Disproved
+  let f = read("999999999999999999999*x^2+1")
+  let (u, r) = div_rem(f, read("10001*x"), "x").unwrap()
+  assert prove_division(f, read("10001*x"), u, r, "x").verdict == Verdict.Proved
+}
+
+@test fn polynomial_limits() {
+  let f = read("x^100/3 - x^65")
+  let g = integrate(f, "x").unwrap()
+  assert prove_primitive(f, g, "x").verdict == Verdict.Proved
+  assert prove_derivative(g, f, "x").verdict == Verdict.Proved
+  assert prove_equal(g, read("x^101/303 - x^66/66")).verdict == Verdict.Proved
+  assert div_rem(read("x^1024"), read("x^512+1"), "x").is_err()
+  let x = symbol("x")
+  assert prove_primitive(pow(x, 4096), int(1), "x").verdict == Verdict.Unknown
+}
+
+// Captured from the tagged v0.2.0 Playground, independent of save_proof.
+@test fn replay_v02() {
+  let json = "{\"conditions\":[],\"names\":[],\"points\":[],\"refs\":[-1,0],\"rule\":\"poly\",\"steps\":[\"(x + y)^2 = x^2 + 2*x*y + y^2\",\"exact interpolation: 9\"],\"target\":\"2:eq1:n1:1^1:2+V1:xV1:y++^1:2V1:x**N1:2V1:xV1:y^1:2V1:y\",\"values\":[],\"verdict\":{\"Proved\":[]},\"version\":2}"
+  let g = Goal { kind: "eq", lhs: read("(x+y)^2"), rhs: read("x^2+2*x*y+y^2"), .. }
+  assert verify(g, load_proof(json).unwrap()) == Status.Valid
 }

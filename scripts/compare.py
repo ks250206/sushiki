@@ -58,3 +58,40 @@ for (mode, source, expected), value in zip(cases, outputs, strict=True):
         assert sp.expand(result) == result and len(result.as_ordered_terms())==len(sp.expand(expected).as_ordered_terms()), value
     assert sp.simplify(result - expected) == 0, (mode, source, result, expected)
 print(f"{len(cases)} SymPy comparisons passed")
+
+# Generate candidates in SymPy and exercise both verdicts in compiled Shiki.
+def source(expr):
+    return str(expr).replace('**', '^')
+
+
+checks = []
+for k in range(1, 21):
+    f = sp.expand((x - k)**4 / (k + 1) + k*x - 1)
+    d = (-1)**k * (k*x**2 + 1) / (k + 2)
+    u, r = sp.div(f, d, x, domain=sp.QQ)
+    df, primitive = sp.diff(f, x), sp.integrate(f, x) + k
+    checks.extend([
+        ('derivative', source(f), source(df), 'real', True),
+        ('derivative', source(f), source(df + x**5), 'real', False),
+        ('primitive', source(f), source(primitive), 'real', True),
+        ('primitive', source(f), source(primitive - x), 'real', False),
+        ('division', source(f), source(d), f'{source(u)};{source(r)}', True),
+        ('division', source(f), source(d), f'{source(u-1)};{source(r+d)}', False),
+    ])
+
+js = r"""
+import { calculate, evaluate } from './docs/engine.mjs'
+for (const [op, f, g, params, valid] of JSON.parse(process.argv[1])) {
+    const out = calculate(op, f, g, params)
+    const record = out.split('\n@@proof@@\n')[1]
+    if (!record || !out.startsWith(valid ? '証明成立' : '候補が不正解') ||
+        out !== evaluate(op, f, g, params, record)) throw Error([op, f, g, params, out])
+    if (valid && op === 'division') {
+        const [u,r] = calculate('divrem', f, g, 'real').split('\n')
+        const actual = u.slice(4) + ';' + r.slice(5)
+        if (!calculate(op, f, g, actual).startsWith('証明成立')) throw Error(actual)
+    }
+}
+"""
+subprocess.run(['node', '--input-type=module', '-e', js, json.dumps(checks)], check=True)
+print(f"{len(checks)} SymPy certificate comparisons passed")

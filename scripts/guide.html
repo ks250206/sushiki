@@ -14,7 +14,7 @@
 </div></header>
 <main>
 <section class="hero">
-<div><p class="eyebrow">SHIKI / SYMBOLIC MATH · v0.2.0</p>
+<div><p class="eyebrow">SHIKI / SYMBOLIC MATH · v0.3.0</p>
 <h1>数式を変形し、<br>等しさを証明する。</h1>
 <p>sushiki（数式）は Shiki の記号計算ライブラリです。<br>分数のまま計算し、恒等式を厳密に調べられます。</p>
 <a class="cta" href="#start">導入ガイド <span>↓</span></a><a href="#play">ブラウザで試す ↓</a></div>
@@ -34,15 +34,20 @@
 <button data-op="expand">展開</button><button data-op="diff">微分</button><button data-op="prove">恒等式</button><button data-op="prove" data-lhs="sqrt(x^2)" data-rhs="x">反例を探す</button><button data-op="sum">数学的帰納法</button>
 <button data-op="prove" data-lhs="(x^2-1)/(x^2+x)" data-rhs="(x-1)/x">条件付き約分</button>
 <button data-op="ge">平方完成</button><button data-op="inverse">行列</button>
+<button data-op="derivative">導関数の検査</button><button data-op="primitive">原始関数の検査</button><button data-op="division">商と余りの検査</button>
 </div>
 <div class="work">
 <form id="calc">
-<div class="row"><label>操作<select id="mode"><option value="expand">展開</option><option value="simplify">簡約</option><option value="factor">因数分解</option><option value="diff">微分（x）</option><option value="integrate">不定積分（x）</option><option value="series">マクローリン展開</option><option value="limit">極限（x）</option><option value="cancel">約分</option><option value="apart">部分分数分解</option><option value="isolate">実根の分離</option><option value="sign">符号表</option><option value="det">行列式</option><option value="inverse">逆行列</option><option value="charpoly">特性多項式</option><option value="rank">階数</option><option value="rref">簡約行階段形</option><option value="solve">方程式（入力式 = 0）</option><option value="prove">等式の証明</option><option value="ge">不等式の証明</option><option value="sum">和の公式の証明</option></select></label>
+<div class="row"><label>操作<select id="mode"><option value="expand">展開</option><option value="simplify">簡約</option><option value="divrem">多項式の商と余り</option><option value="factor">因数分解</option><option value="diff">微分（x）</option><option value="integrate">不定積分（x）</option><option value="series">マクローリン展開</option><option value="limit">極限（x）</option><option value="cancel">約分</option><option value="apart">部分分数分解</option><option value="isolate">実根の分離</option><option value="sign">符号表</option><option value="det">行列式</option><option value="inverse">逆行列</option><option value="charpoly">特性多項式</option><option value="rank">階数</option><option value="rref">簡約行階段形</option><option value="solve">方程式（入力式 = 0）</option><option value="prove">等式の証明</option><option value="ge">不等式の証明</option><option value="sum">和の公式の証明</option><option value="derivative">導関数の検査（多項式）</option><option value="primitive">原始関数の検査（多項式）</option><option value="division">商と余りの検査</option></select></label>
 <label id="hyp">仮定<select id="given"><option value="real">実数全体</option><option value="positive">x ≥ 0</option><option value="nonzero">x ≠ 0</option><option value="x>0">x &gt; 0</option><option value="x!=0,x!=-1">x ≠ 0, −1</option><option value="custom">複数条件を入力</option></select></label></div>
 <label id="custom" hidden>仮定（カンマ区切り）<input id="facts" maxlength="256" value="x&gt;=0,y:int" spellcheck="false"><small>例　x:0..2, x!=1, y:int</small></label>
 <label id="from" hidden>開始添字<input type="number" id="startAt" min="-1000000" max="1000000" value="1"></label>
 <label><span id="lhs-label">数式</span><textarea id="left" maxlength="8192" rows="1" spellcheck="false" required></textarea></label>
 <label id="rhs" hidden><span id="rhs-label">右辺</span><input id="right" maxlength="8192" autocomplete="off" spellcheck="false"></label>
+<div id="division-fields" hidden>
+<label>商の候補 q(x)<input id="quotient" maxlength="8192" autocomplete="off" spellcheck="false"></label>
+<label>余りの候補 r(x)<input id="remainder" maxlength="8192" autocomplete="off" spellcheck="false"></label>
+</div>
 <div class="row"><button type="submit">実行する <span>→</span></button><button id="stop" type="button" hidden>中止</button></div></form>
 <div class="paper"><div class="eyebrow">RESULT</div><div id="math"></div><pre id="output" aria-live="polite">読み込み中…</pre>
 <div id="records" hidden><button id="save" disabled>証明記録を保存</button><button id="open">JSON を再検査</button><input id="file" type="file" accept=".json" hidden>
@@ -55,7 +60,7 @@
 <article>
 <section id="start"><div class="eyebrow">01 &nbsp; GET STARTED</div><h2>導入と最初の式</h2>
 <p><a href="https://github.com/ks250206/shiki-lang/releases/tag/v0.14.3">Shiki 0.14.3</a> の CLI を用意し、プロジェクトのルートで依存関係を追加します。ライブラリの実行に Python は不要です。</p>
-<pre>shiki add sushiki --git https://github.com/ks250206/sushiki.git --tag v0.2.0
+<pre>shiki add sushiki --git https://github.com/ks250206/sushiki.git --tag v0.3.0
 shiki lock</pre>
 <p>次のコードを <code>src/main.shiki</code> に保存し、<code>shiki run</code> で実行します。両辺を展開して比較し、最後に別の方法で等式を再検査します。</p>
 <pre>@@EXAMPLE@@</pre>
@@ -65,6 +70,7 @@ shiki lock</pre>
 <tr><td>Symbol("x")</td><td>s.symbol("x")</td></tr><tr><td>Rational(1, 3)</td><td>s.div(s.int(1), s.int(3))</td></tr>
 <tr><td>f.subs(x, 2)</td><td>s.subs(f, "x", s.int(2))</td></tr>
 <tr><td>f.evalf(subs={x: 2})</td><td>s.evalf(f, "x", 2.0)</td></tr>
+<tr><td>div(f, d, x, domain=QQ)</td><td>s.div_rem(f, d, "x")　商と余り</td></tr>
 <tr><td>diff(f, x)</td><td>s.diff(f, "x")</td></tr>
 <tr><td>solve(f, x)</td><td>s.solve(f, "x")</td></tr>
 <tr><td>latex(f)</td><td>s.latex(f)</td></tr><tr><td>cancel(f)</td><td>s.cancel(f, "x")　除外条件も返す</td></tr>
@@ -102,7 +108,7 @@ assert result.roots[0].multiplicity == 1</pre>
 <pre>let f = s.parse("x^2").unwrap()
 let area = s.definite(f, "x", 0, 1).unwrap()
 assert s.show(area) == "1/3"</pre>
-<p><code>integrate</code> は多項式、整数べき、一次式の逆数、一次式を引数とする sin・cos・exp、多項式と指数関数の積、有理数の単純極を持つ分式に対応します。積分定数は省略します。</p>
+<p><code>integrate</code> は多項式、整数べき、一次式の逆数、一次式を引数とする sin・cos・exp、多項式と指数関数の積、有理数の単純極を持つ分式に対応します。積分定数は省略します。単項式 xⁿ の積分は n = 4,095 まで対応します。文字列で指数 1,024 を超える単項式を作る場合は、代わりに Shiki の <code>pow</code> を使います。</p>
 <pre>let f = s.parse("1/x").unwrap()
 assert s.show(s.definite(f, "x", 1, 2).unwrap()) == "ln(2)"
 assert s.definite(f, "x", -1, 1).is_err()</pre>
@@ -143,10 +149,36 @@ assert p.verdict == s.Verdict.Proved
 let text = s.save_proof(p).unwrap()
 assert s.verify(g, s.load_proof(text).unwrap()) == s.Status.Valid</pre>
 <p>Playground では「複数条件を入力」を選び <code>x&gt;0,y:int</code> のようにカンマで区切ります。<code>x:1/2..3</code> は閉区間、<code>x!=1</code> は点の除外、<code>x:nat</code> は 0 以上の整数、<code>x:rat</code> は有理数です。矛盾する仮定は入力エラーです。</p>
+<h3 id="polynomial-proofs">導関数・原始関数の候補を検査する</h3>
+<p>有理数係数の一変数多項式なら、計算した式や手で求めた答えを係数ごとに確かめられます。元の式の xⁿ の係数を a[n]、候補の係数を b[n] とします。導関数では b[n] = (n+1)a[n+1]、原始関数では b[n+1] = a[n]/(n+1) を調べます。原始関数の b[0] は任意です。</p>
+<pre>let f = s.parse("(x+1)^3/3").unwrap()
+let d = s.parse("x^2+2*x+1").unwrap()
+assert s.prove_derivative(f, d, "x").verdict == s.Verdict.Proved
+assert s.prove_primitive(d, f + 7, "x").verdict == s.Verdict.Proved
+let g = s.Goal { kind: "derivative", lhs: f, rhs: d - 1, variable: "x", .. }
+let bad = s.prove(g, 0).unwrap()
+assert bad.verdict == s.Verdict.Disproved
+assert s.verify(g, bad) == s.Status.Valid</pre>
+<p>最後の候補は定数項が 1 足りません。記録の <code>b[0] = 0, expected 1</code> がその理由です。<code>kind</code> は導関数なら <code>derivative</code>、原始関数なら <code>primitive</code> を指定します。再検査では <code>diff</code> や <code>integrate</code> を呼びません。</p>
+<a class="try" href="#play" data-op="derivative">導関数を検査する ↑</a>　<a class="try" href="#play" data-op="primitive">積分定数を変えて試す ↑</a>
+<h3>多項式の商と余りを確かめる</h3>
+<div data-tex="x^3+2=(x-1)(x^2+x+1)+3"></div>
+<pre>let f = s.parse("x^3+2").unwrap()
+let d = s.symbol("x") - 1
+let (u, r) = s.div_rem(f, d, "x").unwrap()
+assert r == s.int(3)
+let g = s.division_goal(f, d, u, r, "x")
+let p = s.prove(g, 0).unwrap()
+assert p.verdict == s.Verdict.Proved
+assert s.verify(g, p) == s.Status.Valid
+assert s.prove_division(f, d, u - 1, r + d, "x").verdict == s.Verdict.Disproved</pre>
+<p>割り算をやり直さず、積と和で元の式を復元します。余りは 0 または割る式より低い次数でなければなりません。たとえば上の式で商を x²+x、余りを x+2 に変えても等式は成立しますが、余りと割る式の次数が同じなので不正解です。</p>
+<p>新しい3規則は仮定を付けずに使います。未対応の式や計算上限では <code>Unknown</code> を返します。零多項式による除算は <code>div_rem</code> でエラー、証明では <code>Unknown</code> になります。</p>
+<a class="try" href="#play" data-op="divrem">商と余りを求める ↑</a>　<a class="try" href="#play" data-op="division">自分の答えを検査する ↑</a>
 <h3>証明を保存し、再検査する</h3>
 <p>「証明記録を保存」で入力と証明をまとめた JSON を取得できます。再検査するときは保存時と同じ操作・式・仮定を設定し「JSON を再検査」でファイルを選択します。ライブラリで読み込む場合はファイルの <code>proof</code> 部分を JSON 文字列に戻して <code>load_proof</code> に渡します。</p>
 <p><code>verify</code> は探索器を呼ばず、記録に指定された規則の計算を実行します。元の式木・正規化した仮定・証明手順・参照先・条件・結論を照合します。<code>Valid</code> は記録が整合したという意味です。反例や条件付きの結論も検査できるため、必ず <code>verdict</code> を併せて確認します。不一致は <code>Invalid</code>、未知の版・規則は <code>Unsupported</code>、検査の計算予算超過は <code>BudgetExceeded</code> です。</p>
-<p>多項式では変数ごとに次数の上限 d を求め、0 から d の全組み合わせを厳密に評価します。たとえば一次の変数 5 個なら 32 点で十分です。512 点を超える場合などは係数比較に切り替えます。<code>prove_ge</code> は平方完成、符号表、非負な和と積などを扱います。<code>check_chain</code> は隣り合う式の証明を補題として検査します。</p>
+<p>多項式の恒等式では変数ごとに次数の上限 d を求め、0 から d の全組み合わせを厳密に評価します。たとえば一次の変数 5 個なら 32 点で十分です。512 点を超える場合などは係数比較に切り替えます。<code>prove_ge</code> は平方完成、符号表、非負な和と積などを扱います。<code>check_chain</code> は隣り合う式の証明を補題として検査します。</p>
 <h3>有限和を帰納法で証明する</h3>
 <div data-tex="\sum_{k=1}^{n}k=\frac{n(n+1)}{2}"></div>
 <pre>let f = s.symbol("n")
@@ -159,10 +191,14 @@ assert s.prove_sum(f, sum, "n").verdict == s.Verdict.Proved</pre>
 <section id="limits"><div class="eyebrow">06 &nbsp; VERIFICATION</div><h2>制限と検証</h2>
 <p>標準の入力上限は 8,192 文字・640 トークン・深さ 40・指数の絶対値 1,024 です。<code>parse_with</code> で設定できます。安全上の上限は 65,536 文字、896 トークン、深さ 64、指数の絶対値 1,024、各トークン 128 文字です。0⁰ は 1 とします。</p>
 <p>多項式は全次数 4,096、2,048 項、積の一段で 65,536 組までです。Sturm 列は 32 次までで、近接根の分離に深さ制限があります。行列は次元の一律制限を外し、消去法は行数×列数×小さい方の次元を 200 万まで、特性多項式は次元の 4 乗を 200 万までとします。厳密数には Shiki 本体のサイズ上限もあります。</p>
+<h3>v0.2 からの移行</h3>
+<p>証明記録の形式は <code>sushiki/2</code> を維持しています。<code>Goal</code> に省略可能な <code>divisor</code> と <code>remainder</code> を追加しました。直接構築する場合は末尾に <code>..</code> を指定できます。多項式除算の計算量は商の最大項数と除数の係数配列長の積で 65,536 までです。</p>
 <h3>v0.1 からの移行</h3>
 <p>既存の関数名を維持しています。<code>cancel</code> は部分約分の結果も返します。<code>Proof</code> の記録形式と <code>Given</code> の選択肢を拡張したため、直接の構造体生成と網羅的な match は見直してください。旧版の証明は再生成してください。</p>
-<p><code>src/linear_bounds.shiki</code> の次数加算と参照先の範囲は <code>--trust checked</code> で再検査しています。<code>src/bounds.shiki</code> の格子点数と座標は Z3 を信頼する設定で検証します。証明規則、数式処理本体、実行環境の正しさはこの形式検証の範囲外です。</p>
-<p><a href="https://github.com/ks250206/sushiki/actions">CI の記録</a> には akashi による 1,000 試行、SymPy との 216 件の比較、ガイドのコード例、4 実行環境の比較が含まれます。<a href="https://github.com/ks250206/sushiki#検証">再現手順</a></p>
+<h3>Shiki の形式検証が保証する範囲</h3>
+<p><code>shiki prove</code> で8関数の契約を検証しています。<code>linear_bounds.shiki</code> の次数加算・証明手順の参照先・除算で商の項を置く次数は <code>--trust checked</code> で再検査します。<code>bounds.shiki</code> の格子点数・座標と、<code>coefficient_laws.shiki</code> の係数計算3個は Z3 を信頼する設定です。</p>
+<p>微分・原始関数の係数では分子の絶対値と正の分母が 10,000 以下、除算の最高次係数ではそれぞれ 1,000 以下のとき、整数の組で分母の正値性と係数の関係を検証した関数を使います。範囲外は <code>std.exact.Rational</code> で厳密に計算します。この経路、係数列への変換、検査器全体、実行環境は形式検証の対象外です。</p>
+<p><a href="https://github.com/ks250206/sushiki/actions">CI の記録</a> には akashi による 1,000 試行、SymPy との 336 件の比較、ガイドのコード例、4 実行環境の比較が含まれます。<a href="https://github.com/ks250206/sushiki#検証">再現手順</a></p>
 </section>
-<footer>sushiki v0.2.0　·　MIT　·　<a href="https://github.com/ks250206/sushiki/issues">不具合を報告</a>　·　<a href="#top">上へ ↑</a></footer>
+<footer>sushiki v0.3.0　·　MIT　·　<a href="https://github.com/ks250206/sushiki/issues">不具合を報告</a>　·　<a href="#top">上へ ↑</a></footer>
 </article></div></main></body></html>

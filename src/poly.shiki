@@ -1,3 +1,5 @@
+import coeff_math
+import linear_bounds
 import expr
 import expr.{Expr, q, int, symbol, mul, add, sub, div, neg, pow, sqrt, call}
 import std.exact.{Rational}
@@ -234,27 +236,59 @@ pub fn trim(a: Array[Rational]) -> Array[Rational] {
   a.slice(0, n).unwrap()
 }
 pub fn from_coeff(a: Array[Rational], x: String) -> Expr {
-  let mut out = int(0)
+  let mut terms: Array[Term] = []
   let mut i = a.len()
   while i > 0 {
     i -= 1
-    if a[i] != q(0) { out = add(out, mul(Expr.Num(a[i]), pow(symbol(x), i))) }
+    if a[i] != q(0) {
+      let t = if i == 0 { constant(a[i]) } else { Term { powers: [(x, i)], degree: i, c: a[i] } }
+      terms = terms.push(t)
+    }
   }
-  out
+  rebuild(terms)
 }
-pub fn divide(a: Array[Rational], b: Array[Rational]) -> (Array[Rational], Array[Rational]) {
+
+fn long_division(a: Array[Rational], b: Array[Rational]) -> Result[(Array[Rational], Array[Rational]), String] {
   let mut r = a
   let mut quotient = [q(0)]
   let n = b.len() - 1
+  if b[n] == q(0) {
+    return Err("zero polynomial divisor")
+  }
   let mut i = r.len() - 1
   while i >= n {
-    let c = r[i] / b[n]
-    while quotient.len() <= i - n { quotient = quotient.push(q(0)) }
-    quotient[i - n] = c
-    for j in 0..<b.len() { r[i - n + j] = r[i - n + j] - c * b[j] }
+    let k = linear_bounds.quotient_degree(i, n)
+    if r[i] != q(0) {
+      let c = coeff_math.leading(r[i], b[n])?
+      while quotient.len() <= k { quotient = quotient.push(q(0)) }
+      quotient[k] = c
+      for j in 0..<b.len() { r[k + j] = r[k + j].sub(c.mul(b[j])?)? }
+    }
     i -= 1
   }
-  (trim(quotient), trim(r))
+  Ok((trim(quotient), trim(r)))
+}
+// Internal callers use normalized, nonzero divisors.
+pub fn divide(a: Array[Rational], b: Array[Rational]) -> (Array[Rational], Array[Rational]) {
+  long_division(a, b).unwrap()
+}
+pub fn div_rem(f: Expr, divisor: Expr, x: String) -> Result[(Expr, Expr), String] {
+  let a = coefficients(f, x)?
+  let b = coefficients(divisor, x)?
+  if (a.len() - b.len() + 1) * b.len() > 65536 {
+    return Err("division budget")
+  }
+  let (quotient, remainder) = long_division(a, b)?
+  for c in [quotient, remainder] {
+    if c.len() > 2048 {
+      let mut count = 0
+      for v in c { if v != q(0) { count += 1 } }
+      if count > 2048 {
+        return Err("term budget")
+      }
+    }
+  }
+  Ok((from_coeff(quotient, x), from_coeff(remainder, x)))
 }
 pub fn monic(a: Array[Rational]) -> Array[Rational] {
   let d = a[a.len() - 1]

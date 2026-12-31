@@ -17,4 +17,17 @@ fn main() effects { Console } {
   let data = s.save_proof(result).unwrap()
   assert s.verify(g, s.load_proof(data).unwrap()) == s.Status.Valid
   println(result.conditions.join(", "))
+
+  let f = s.parse("x^3+2").unwrap()
+  let d = x - 1
+  let (u, r) = s.div_rem(f, d, "x").unwrap()
+  let goal = s.division_goal(f, d, u, r, "x")
+  let proof = s.prove(goal, 0).unwrap()
+  assert proof.verdict == s.Verdict.Proved
+  assert s.verify(goal, s.load_proof(s.save_proof(proof).unwrap()).unwrap()) == s.Status.Valid
+  println(s.show(u))
+  println(s.show(r))
+  let df = s.diff(f, "x").unwrap()
+  assert s.prove_derivative(f, df, "x").verdict == s.Verdict.Proved
+  assert s.prove_primitive(df, f + 5, "x").verdict == s.Verdict.Proved
 }

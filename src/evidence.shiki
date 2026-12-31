@@ -1,3 +1,4 @@
+import coeff_math
 import linear_bounds
 import expr
 // Small, deterministic rule checker. No search, sampling or calls to proof.shiki.
@@ -20,6 +21,8 @@ pub struct Goal {
   pub given: Given = Given.Real,
   pub variable: String = "n",
   pub start: Int = 1,
+  pub divisor: Option[Expr] = None,
+  pub remainder: Option[Expr] = None,
 }
 pub struct Proof {
   pub verdict: Verdict,
@@ -48,6 +51,11 @@ fn tree(e: Expr) -> String {
 fn endpoint(t: Option[Rational]) -> String { match t { Some(v) => v.format(), None => "*" } }
 pub fn target(g: Goal) -> String {
   let mut key = field(g.kind) + field(g.variable) + field(g.start.to_string()) + tree(g.lhs) + tree(g.rhs)
+  if g.kind == "division" {
+    for part in [g.divisor, g.remainder] {
+      key += match part { Some(e) => tree(e), None => "?" }
+    }
+  }
   for x in context.names(g.given) {
     let d = domain(g.given, x)
     let mut omitted: Array[String] = []
@@ -223,7 +231,75 @@ fn induction(g: Goal) -> Result[Proof, String] {
   let s = polynomial(step, term)?
   Ok(record(g, "induction", ["F(" + (g.start - 1).to_string() + ") = 0 / " + b, show(step) + " = " + show(term) + " / " + s, "induction on " + x], []))
 }
+fn rejected(g: Goal, rule: String, steps: Array[String]) -> Proof {
+  let p = record(g, rule, steps, [])
+  Proof { verdict: Disproved, ..p }
+}
+
+fn coefficient(a: Array[Rational], n: Int) -> Rational {
+  if n >= a.len() { q(0) } else { a[n] }
+}
+
+// Replay the coefficient equations in Q[x] without diff or integrate.
+// For a primitive, skip the unconstrained constant of integration.
+fn calculus_rule(g: Goal, rule: String) -> Result[Proof, String] {
+  let a = poly.coefficients(g.lhs, g.variable)?
+  let b = poly.coefficients(g.rhs, g.variable)?
+  let primitive = rule == "primitive"
+  let count = if primitive { a.len().max(b.len() - 1) } else { (a.len() - 1).max(b.len()) }
+  let law = if primitive { "b[n+1] = a[n] / (n+1), b[0] free" } else { "b[n] = (n+1) * a[n+1]" }
+  for i in 0..<count {
+    let k = if primitive { i + 1 } else { i }
+    let input = coefficient(a, if primitive { i } else { i + 1 })
+    let expected = if input == q(0) { q(0) } else { coeff_math.scale(input, i + 1, primitive)? }
+    let actual = coefficient(b, k)
+    if expected != actual {
+      return Ok(rejected(g, rule, [law, "b[" + k.to_string() + "] = " + actual.format() + ", expected " + expected.format()]))
+    }
+  }
+  Ok(record(g, rule, [law, "matched coefficients: " + count.to_string()], []))
+}
+
+fn division_rule(g: Goal) -> Result[Proof, String] {
+  let d = g.divisor.ok_or("missing divisor")?
+  let r = g.remainder.ok_or("missing remainder")?
+  let x = g.variable
+  let a = poly.coefficients(g.lhs, x)?
+  let b = poly.coefficients(d, x)?
+  let _ = poly.coefficients(g.rhs, x)?
+  let rem = poly.coefficients(r, x)?
+  if b == [q(0)] {
+    return Err("zero polynomial divisor")
+  }
+  let mut lines = ["d = " + show(d) + ", q = " + show(g.rhs) + ", r = " + show(r)]
+  if rem != [q(0)] && rem.len() >= b.len() {
+    return Ok(rejected(g, "division", lines.push("deg(r) >= deg(d)")))
+  }
+  lines = lines.push(if rem == [q(0)] { "r = 0" } else { "deg(r) < deg(d)" })
+  // Reconstruct with sparse multiplication, never by running long division.
+  let rebuilt = poly.coefficients(Expr.Sum(Expr.Mul(d, g.rhs), r), x)?
+  for i in 0..<a.len().max(rebuilt.len()) {
+    let u = coefficient(a, i)
+    let v = coefficient(rebuilt, i)
+    if u != v {
+      return Ok(rejected(g, "division", lines.push("degree " + i.to_string() + ": " + u.format() + " != " + v.format())))
+    }
+  }
+  Ok(record(g, "division", lines.push("f = d*q + r"), []))
+}
 pub fn apply_rule(g: Goal, rule: String, points: Array[String]) -> Result[Proof, String] {
+  if g.kind != "division" && (g.divisor != None || g.remainder != None) {
+    return Err("unexpected division fields")
+  }
+  if ["derivative", "primitive", "division"].contains(g.kind) {
+    if g.given != Given.Real || g.variable == "" || g.kind != rule {
+      return Err("expected an unconditional polynomial goal")
+    }
+    if rule == "division" {
+      return division_rule(g)
+    }
+    return calculus_rule(g, rule)
+  }
   if g.kind == "sum" && rule == "induction" {
     return induction(g)
   }
@@ -276,7 +352,7 @@ pub fn apply_rule(g: Goal, rule: String, points: Array[String]) -> Result[Proof,
 }
 
 pub fn verify(g: Goal, p: Proof) -> Status {
-  if p.version != 2 || !["identity", "trig", "absolute", "poly", "fraction", "positive", "witness", "induction"].contains(p.rule) {
+  if p.version != 2 || !["identity", "trig", "absolute", "poly", "fraction", "positive", "witness", "induction", "derivative", "primitive", "division"].contains(p.rule) {
     return Unsupported
   }
   if validate(g.given).is_err() || p.target != target(g) {

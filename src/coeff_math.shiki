@@ -1,0 +1,34 @@
+import std.exact
+import std.exact.{Rational}
+import coefficient_laws
+import expr.{q}
+
+fn bounded(c: Rational, limit: Int) -> Option[(Int, Int)] {
+  let p = c.numerator().to_int().unwrap_or(limit + 1)
+  let d = c.denominator().to_int().unwrap_or(limit + 1)
+  if p < -limit || p > limit || d < 1 || d > limit { None } else { Some((p, d)) }
+}
+
+// n is the degree before differentiation or after integration.
+pub fn scale(c: Rational, n: Int, primitive: Bool) -> Result[Rational, String] {
+  if n < 1 || n > 4096 {
+    return Err("degree budget")
+  }
+  if let Some((p, d)) = bounded(c, 10000) {
+    let pair = if primitive { coefficient_laws.primitive_term(p, d, n - 1) } else { coefficient_laws.derivative_term(p, d, n) }
+    return exact.ratio(pair.0, pair.1)
+  }
+  if primitive { c.div(q(n)) } else { c.mul(q(n)) }
+}
+
+pub fn leading(a: Rational, b: Rational) -> Result[Rational, String] {
+  if let Some((p, d)) = bounded(a, 1000) {
+    if let Some((u, v)) = bounded(b, 1000) {
+      if u != 0 {
+        let pair = coefficient_laws.leading_term(p, d, u, v)
+        return exact.ratio(pair.0, pair.1)
+      }
+    }
+  }
+  a.div(b)
+}

@@ -39,9 +39,15 @@ fn assumptions(raw: String) -> Result[s.Given, String] {
 
 fn evidence(mode: String, a: s.Expr, b: s.Expr, raw: String, data: String) -> Result[String, String] {
   let kind = if mode == "prove" { "eq" } else { mode }
-  let h = if kind == "sum" { s.Given.Real } else { assumptions(raw)? }
+  let polynomial = ["primitive", "derivative", "division"].contains(kind)
+  let h = if kind == "sum" || polynomial { s.Given.Real } else { assumptions(raw)? }
   let start = if kind == "sum" && raw != "real" && raw != "" { raw.to_int().ok_or("expected integer start")? } else { 1 }
-  let g = s.Goal { lhs: a, rhs: b, kind, given: h, start, .. }
+  let g = if kind == "division" {
+    let (u, r) = raw.split_once(";").ok_or("商と余りを入力してください")?
+    s.division_goal(a, b, s.parse(u)?, s.parse(r)?, "x")
+  } else {
+    s.Goal { lhs: a, rhs: b, kind, given: h, start, variable: if polynomial { "x" } else { "n" }, .. }
+  }
   let p = if data == "" { s.prove(g, 128)? } else { s.load_proof(data)? }
   if p.verdict == s.Verdict.Unknown && data == "" {
     return Ok("判定不能\n" + p.steps.join("\n"))
@@ -55,7 +61,7 @@ fn evidence(mode: String, a: s.Expr, b: s.Expr, raw: String, data: String) -> Re
     })
   }
   let title = match p.verdict {
-    s.Verdict.Proved => "証明成立", s.Verdict.Disproved => "反例あり",
+    s.Verdict.Proved => "証明成立", s.Verdict.Disproved => if polynomial { "候補が不正解" } else { "反例あり" },
     s.Verdict.Conditional => "条件付き", s.Verdict.Unknown => "判定不能",
   }
   let mut lines = [title, "再検査に成功"]
@@ -101,7 +107,11 @@ fn compute(mode: String, left: String, right: String, raw: String, data: String)
     return matrix(mode, left)
   }
   let a = s.parse(left)?
-  if ["prove", "ge", "sum"].contains(mode) {
+  if mode == "divrem" {
+    let (u, r) = s.div_rem(a, s.parse(right)?, "x")?
+    return Ok("商 = " + s.show(u) + "\n余り = " + s.show(r))
+  }
+  if ["prove", "ge", "sum", "derivative", "primitive", "division"].contains(mode) {
     return evidence(mode, a, s.parse(right)?, raw, data)
   }
   if mode == "solve" {

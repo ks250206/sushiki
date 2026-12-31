@@ -55,7 +55,7 @@ fn primitive(e: Expr, x: String) -> Result[Expr, String] {
     Expr.Mul(a, Expr.Call("exp", b)) => parts(a, b, x),
     Expr.Mul(Expr.Call("exp", b), a) => parts(a, b, x),
     Expr.Var(_) => Ok(div(pow(v, 2), int(2))),
-    Expr.Pow(a, n) if a == v && n >= -64 && n <= 64 => {
+    Expr.Pow(a, n) if a == v && n >= -64 && n < 4096 => {
       if n == -1 {
         return Ok(call("ln", call("abs", v)))
       }

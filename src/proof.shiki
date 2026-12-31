@@ -48,16 +48,19 @@ pub fn prove(g: Goal, budget: Int) -> Result[Proof, String] {
     "eq" => ["identity", "trig", "poly", "fraction", "absolute"],
     "ge" => ["positive"],
     "sum" => ["induction"],
+    "derivative" => ["derivative"],
+    "primitive" => ["primitive"],
+    "division" => ["division"],
     _ => return Err("unknown relation"),
   }
   let mut reason = "no applicable rule"
   for rule in rules {
     match apply_rule(g, rule, []) {
       Ok(p) => return Ok(p),
-      Err(s) => if s.contains("budget") { reason = s },
+      Err(s) => if rules.len() == 1 || s.contains("budget") { reason = s },
     }
   }
-  if g.kind == "sum" || reason.contains("budget") {
+  if (g.kind != "eq" && g.kind != "ge") || reason.contains("budget") {
     return Ok(unknown(g, reason))
   }
   Ok(witnesses(g, budget))
@@ -96,4 +99,17 @@ pub fn telescope(f: Expr, x: String, start: Int) -> Result[(Goal, Proof), String
   let closed = sub(f, subs(f, x, int(start - 1)))
   let g = Goal { kind: "sum", lhs: term, rhs: closed, variable: x, start, .. }
   Ok((g, prove(g, 0)?))
+}
+
+pub fn prove_derivative(f: Expr, candidate: Expr, x: String) -> Proof {
+  attempt(Goal { kind: "derivative", lhs: f, rhs: candidate, variable: x, .. })
+}
+pub fn prove_primitive(f: Expr, candidate: Expr, x: String) -> Proof {
+  attempt(Goal { kind: "primitive", lhs: f, rhs: candidate, variable: x, .. })
+}
+pub fn division_goal(f: Expr, d: Expr, quotient: Expr, r: Expr, x: String) -> Goal {
+  Goal { kind: "division", lhs: f, rhs: quotient, divisor: Some(d), remainder: Some(r), variable: x, .. }
+}
+pub fn prove_division(f: Expr, d: Expr, quotient: Expr, r: Expr, x: String) -> Proof {
+  attempt(division_goal(f, d, quotient, r, x))
 }

@@ -13,3 +13,13 @@ pub fn prior(index: Int, step: Int) -> Bool
 {
   index >= 0 && index < step
 }
+
+// Highest degree after shifting the divisor is exactly the current degree.
+pub fn quotient_degree(current: Int, divisor: Int) -> Int
+  requires current >= 0 && current <= 4096
+  requires divisor >= 0 && divisor <= current
+  ensures result >= 0 && result <= current
+  ensures result + divisor == current
+{
+  current - divisor
+}
