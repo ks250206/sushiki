@@ -49,4 +49,21 @@ fn main() effects { Console } {
   assert s.matmul(m, diag.vectors).unwrap() == s.matmul(diag.vectors, diag.diagonal).unwrap()
   let pairs = s.solve_system(s.parse("x^2+y^2-5").unwrap(), s.parse("x+y-3").unwrap(), "x", "y").unwrap()
   assert pairs.len() == 2
+
+  let z = s.complex_parts(s.parse("(1+2*I)/(3-I)").unwrap()).unwrap()
+  assert z.re == s.parse("1/10").unwrap()
+  println(s.show(s.rectangular(z)))
+  let roots = s.solve_complex(s.parse("x^2+1").unwrap(), "x").unwrap()
+  assert roots.len() == 2
+  assert s.gamma(s.int(6)) == s.int(120)
+  let gaussian = s.integrate(s.parse("exp(-x^2)").unwrap(), "x").unwrap()
+  println(s.show(gaussian))
+  assert s.evalf(s.erf(x), "x", 1.0).unwrap() > 0.84
+  let ivp = s.IVP { a: 2, b: 5, y0: 1, dy0: -1 }
+  let y = s.ode_second(ivp, s.int(0), "x").unwrap()
+  let ode = s.ode_goal(ivp, s.int(0), y, "x")
+  let cert = s.prove(ode, 0).unwrap()
+  assert cert.verdict == s.Verdict.Proved
+  assert s.verify(ode, s.load_proof(s.save_proof(cert).unwrap()).unwrap()) == s.Status.Valid
+  println(s.show(y))
 }

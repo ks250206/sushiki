@@ -33,3 +33,12 @@ pub fn partial_degree(total: Int, exponent: Int) -> Int
 {
   exponent - 1
 }
+
+// The polynomial particular solution may need one or two integrations
+// when zero is a root of the characteristic polynomial.
+pub fn forcing_degree(n: Int, a: Int, b: Int) -> Int
+  requires n >= 0 && n <= 64
+  ensures result >= n && result <= n + 2
+{
+  if b != 0 { n } else if a != 0 { n + 1 } else { n + 2 }
+}

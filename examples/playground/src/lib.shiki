@@ -43,6 +43,10 @@ fn equation(g: s.Goal) -> String {
   let b = s.latex(g.rhs)
   let x = g.variable
   match g.kind {
+    "ode" => {
+      let v = g.ivp.unwrap()
+      "\\begin{aligned} y'' + (" + v.a.to_string() + ")y' + (" + v.b.to_string() + ")y &= " + a + " \\\\ y(0) &= " + v.y0.to_string() + " \\\\ y'(0) &= " + v.dy0.to_string() + " \\\\ y(x) &= " + b + "\\end{aligned}"
+    },
     "derivative" => "\\frac{\\partial}{\\partial " + x + "}(" + a + ") \\stackrel{?}{=} " + b,
     "primitive" => "\\frac{\\partial}{\\partial " + x + "}(" + b + ") \\stackrel{?}{=} " + a,
     "definite" => {
@@ -55,12 +59,24 @@ fn equation(g: s.Goal) -> String {
     _ => a + " \\stackrel{?}{=} " + b,
   }
 }
+fn parse_ivp(raw: String) -> Result[s.IVP, String] {
+  let nums = raw.split(",")
+  if nums.len() != 4 {
+    return Err("係数と初期値を指定してください")
+  }
+  let msg = "係数と初期値には整数を指定してください"
+  Ok(s.IVP { a: nums[0].trim().to_int().ok_or(msg)?, b: nums[1].trim().to_int().ok_or(msg)?, y0: nums[2].trim().to_int().ok_or(msg)?, dy0: nums[3].trim().to_int().ok_or(msg)? })
+}
 fn evidence(mode: String, a: s.Expr, b: s.Expr, raw: String, data: String) -> Result[String, String] {
   let kind = if mode == "prove" { "eq" } else { mode }
-  let polynomial = ["primitive", "derivative", "division", "definite"].contains(kind)
+  let polynomial = ["primitive", "derivative", "division", "definite", "complex", "ode"].contains(kind)
   let h = if kind == "sum" || polynomial { s.Given.Real } else { assumptions(raw)? }
   let start = if kind == "sum" && raw != "real" && raw != "" { raw.to_int().ok_or("expected integer start")? } else { 1 }
-  let g = if kind == "definite" {
+  let g = if kind == "ode" {
+    s.ode_goal(parse_ivp(raw)?, a, b, "x")
+  } else if kind == "complex" {
+    s.Goal { kind, lhs: a, rhs: b, .. }
+  } else if kind == "definite" {
     let args = raw.split(";")
     if args.len() != 3 {
       return Err("積分変数と両端を指定してください")
@@ -89,6 +105,7 @@ fn evidence(mode: String, a: s.Expr, b: s.Expr, raw: String, data: String) -> Re
     s.Verdict.Conditional => "条件付き", s.Verdict.Unknown => "判定不能",
   }
   let mut lines = [title, "再検査に成功"]
+  if kind == "ode" { lines = lines.push("y = " + s.show(b)) }
   for i in 0..<p.steps.len() { lines = lines.push((i + 1).to_string() + ". " + p.steps[i]) }
   Ok(lines.join("\n") + "\n@@math@@\n" + equation(g) + "\n@@proof@@\n" + s.save_proof(p)?)
 }
@@ -153,6 +170,43 @@ fn compute(mode: String, left: String, right: String, raw: String, data: String)
     return Ok(display(s.parse_latex(left)?))
   }
   let a = s.parse(left)?
+  if mode == "ode" {
+    let y = if right.trim() == "" { s.ode_second(parse_ivp(raw)?, a, "x")? } else { s.parse(right)? }
+    return evidence(mode, a, y, raw, data)
+  }
+  if mode == "complex" {
+    return evidence(mode, a, s.parse(right)?, raw, data)
+  }
+  if mode == "rect" {
+    let z = s.complex_parts(a)?
+    let w = s.rectangular(z)
+    let conjugate = s.rectangular(s.conjugate(z))
+    let magnitude = s.complex_abs(z)
+    let tex = "\\begin{aligned}z&=" + s.latex(w) + "\\\\ \\bar z&=" + s.latex(conjugate) + "\\\\ |z|&=" + s.latex(magnitude) + "\\end{aligned}"
+    return Ok("実部 = " + s.show(z.re) + "　虚部 = " + s.show(z.im) + "\n" + tex)
+  }
+  if mode == "csolve" {
+    let rs = s.solve_complex(a, "x")?
+    if rs.is_empty() {
+      return Ok("解なし")
+    }
+    let mut plain: Array[String] = []
+    let mut tex: Array[String] = []
+    for z in rs {
+      let w = s.rectangular(z)
+      plain = plain.push(s.show(w))
+      tex = tex.push(s.latex(w))
+    }
+    return Ok("x = " + plain.join(", ") + "\nx\\in\\left\\{" + tex.join(", ") + "\\right\\}")
+  }
+  if mode == "special" {
+    let x = right.trim().to_f64().ok_or("x の値を指定してください")?
+    if !x.is_finite() {
+      return Err("有限値を指定してください")
+    }
+    let value = s.evalf(a, "x", x)?
+    return Ok(value.to_string() + "\n" + s.latex(a))
+  }
   if mode == "lemma" {
     let h = assumptions("real")?
     let goal = s.Goal { kind: "eq", lhs: s.parse(right)?, rhs: s.parse(raw)?, given: h, .. }

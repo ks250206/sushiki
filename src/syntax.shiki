@@ -80,7 +80,7 @@ fn primary(ts: Array[String], i: Int, depth: Int, lim: Limits) -> Result[(Expr, 
   if (w == "pi" || w == "e") && ts[i + 2] == ")" {
     return Ok((call(w, int(0)), i + 3))
   }
-  if !["sin", "cos", "tan", "sqrt", "abs", "exp", "ln"].contains(w) {
+  if !["sin", "cos", "tan", "sqrt", "abs", "exp", "ln", "erf", "erfc", "gamma", "sinh", "cosh"].contains(w) {
     return Err("unknown function: " + w)
   }
   let (a, j) = primary(ts, i + 1, depth + 1, lim)?
@@ -190,6 +190,12 @@ fn render(e: Expr, p: Int, tex: Bool) -> String {
       if tex && f == "abs" {
         return "|" + s + "|"
       }
+      if tex && f == "gamma" {
+        return "\\Gamma(" + s + ")"
+      }
+      if tex && (f == "erf" || f == "erfc") {
+        return "\\operatorname{" + f + "}(" + s + ")"
+      }
       let prefix = if tex { "\\" } else { "" }
       prefix + f + "(" + s + ")"
     },
@@ -267,7 +273,7 @@ fn tex_group(cs: Array[Char], start: Int, end: Char, depth: Int) -> Result[(Stri
       if name == "pi" { out += "pi()"
         continue
       }
-      if !["frac", "sqrt", "sin", "cos", "tan", "exp", "ln"].contains(name) {
+      if !["frac", "sqrt", "sin", "cos", "tan", "exp", "ln", "erf", "erfc", "Gamma", "sinh", "cosh"].contains(name) {
         return Err("unsupported LaTeX command")
       }
       if i >= cs.len() || (cs[i] != '{' && cs[i] != '(') {
@@ -276,6 +282,7 @@ fn tex_group(cs: Array[Char], start: Int, end: Char, depth: Int) -> Result[(Stri
       let close = if cs[i] == '(' { ')' } else { '}' }
       let (a, j) = tex_group(cs, i + 1, close, depth + 1)?
       i = j
+      if name == "Gamma" { name = "gamma" }
       if name == "frac" {
         if i >= cs.len() || cs[i] != '{' {
           return Err("missing denominator")

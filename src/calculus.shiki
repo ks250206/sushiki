@@ -1,3 +1,4 @@
+import expr.{erf, sinh, cosh}
 import poly
 import series
 import roots
@@ -27,6 +28,9 @@ fn derivative(e: Expr, x: String) -> Result[Expr, String] {
       let d = match f {
         "sin" => cos(a), "cos" => neg(sin(a)), "tan" => div(int(1), pow(cos(a), 2)),
         "ln" => div(int(1), a), "exp" => exp(a), "sqrt" => div(int(1), mul(int(2), sqrt(a))),
+        "sinh" => cosh(a), "cosh" => sinh(a),
+        "erf" => div(mul(int(2), exp(neg(pow(a, 2)))), sqrt(call("pi", int(0)))),
+        "erfc" => div(mul(int(-2), exp(neg(pow(a, 2)))), sqrt(call("pi", int(0)))),
         "abs" => div(a, call("abs", a)), _ => return Err("unsupported derivative"),
       }
       Ok(mul(d, derivative(a, x)?))
@@ -116,11 +120,23 @@ fn primitive(e: Expr, x: String) -> Result[Expr, String] {
     },
     Expr.Call(f, a) => {
       let c = coefficients(a, x)?
+      if f == "exp" && c.len() == 3 && c[2] < q(0) {
+        // Complete the square: -k*(x-h)^2 + t, k > 0.
+        let k = -c[2]
+        let h = c[1] / (q(2) * k)
+        let t = c[0] + k * h * h
+        let scale = sqrt(Expr.Num(k))
+        let prefactor = div(mul(exp(Expr.Num(t)), sqrt(call("pi", int(0)))), mul(int(2), scale))
+        return Ok(mul(prefactor, erf(mul(scale, sub(v, Expr.Num(h))))))
+      }
       if c.len() != 2 {
         return Err("expected linear argument")
       }
       let numerator = match f {
         "sin" => neg(cos(a)), "cos" => sin(a), "exp" => exp(a),
+        "sinh" => cosh(a), "cosh" => sinh(a),
+        "erf" => add(mul(a, erf(a)), div(exp(neg(pow(a, 2))), sqrt(call("pi", int(0))))),
+        "erfc" => sub(mul(a, call("erfc", a)), div(exp(neg(pow(a, 2))), sqrt(call("pi", int(0))))),
         _ => return Err("unsupported integral"),
       }
       Ok(div(numerator, Expr.Num(c[1])))

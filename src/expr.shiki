@@ -24,7 +24,8 @@ pub fn total(e: Expr) -> Bool {
     Mul(a, b) => total(a) && total(b),
     Div(a, Num(b)) => b != q(0) && total(a),
     Pow(a, n) => n >= 0 && total(a),
-    Call(f, a) => ["exp", "sin", "cos", "abs", "pi", "e"].contains(f) && total(a),
+    Call("sqrt", Num(c)) => c >= q(0),
+    Call(f, a) => ["exp", "sin", "cos", "sinh", "cosh", "erf", "erfc", "abs", "pi", "e"].contains(f) && total(a),
     _ => false,
   }
 }
@@ -84,12 +85,40 @@ pub fn pow(a: Expr, n: Int) -> Expr {
   }
   Pow(a, n)
 }
+// Γ(z+1) = z Γ(z). Fold only the exact integer and half-integer cases.
+fn exact_gamma(x: Rational) -> Option[Expr] {
+  let n = x.numerator().to_int().unwrap_or(1000)
+  let d = x.denominator().to_int().unwrap_or(0)
+  let mut c = q(1)
+  if d == 1 && n > 0 && n <= 256 {
+    for k in 2..<n { c = c * q(k) }
+    return Some(Num(c))
+  }
+  if d != 2 || n < -255 || n > 255 {
+    return None
+  }
+  let mut j = 1
+  while j < n {
+    c = c * q(j) / q(2)
+    j += 2
+  }
+  while j > n {
+    j -= 2
+    c = c * q(2) / q(j)
+  }
+  Some(mul(Num(c), sqrt(Call("pi", int(0)))))
+}
+pub fn gamma(a: Expr) -> Expr { call("gamma", a) }
+pub fn erf(a: Expr) -> Expr { call("erf", a) }
+pub fn erfc(a: Expr) -> Expr { call("erfc", a) }
+pub fn sinh(a: Expr) -> Expr { call("sinh", a) }
+pub fn cosh(a: Expr) -> Expr { call("cosh", a) }
 pub fn call(f: String, a: Expr) -> Expr {
   if a == int(0) {
-    if ["sin", "tan", "sqrt", "abs"].contains(f) {
+    if ["sin", "tan", "sqrt", "abs", "sinh", "erf"].contains(f) {
       return int(0)
     }
-    if f == "cos" || f == "exp" {
+    if ["cos", "exp", "cosh", "erfc"].contains(f) {
       return int(1)
     }
   }
@@ -97,6 +126,11 @@ pub fn call(f: String, a: Expr) -> Expr {
     return int(0)
   }
   if let Num(x) = a {
+    if f == "gamma" {
+      if let Some(v) = exact_gamma(x) {
+        return v
+      }
+    }
     if f == "abs" {
       return Num(x.abs())
     }
@@ -162,6 +196,15 @@ pub fn evalf(e: Expr, x: String, t: F64) -> Result[F64, String] {
         "sin" => finite(z.sin()), "cos" => finite(z.cos()),
         "tan" => finite(z.tan()), "exp" => finite(z.exp()),
         "ln" => finite(z.ln()), "sqrt" => finite(z.sqrt()),
+        "gamma" => finite(math.gamma(z)?),
+        "erf" => finite(math.erf(z)), "erfc" => finite(math.erfc(z)),
+        "sinh" => {
+          if z.abs() < 0.0001 {
+            return Ok(z * (1.0 + z * z / 6.0))
+          }
+          finite((z.exp() - (-z).exp()) / 2.0)
+        },
+        "cosh" => finite((z.exp() + (-z).exp()) / 2.0),
         "abs" => finite(z.abs()), _ => Err("unknown function"),
       }
     },

@@ -1,3 +1,4 @@
+import ode.{IVP}
 import std.exact.{Rational}
 import expr.{Expr, q, int, sub, subs, symbol}
 import context.{Given, validate, domain, sample, accepts}
@@ -53,6 +54,8 @@ pub fn prove(g: Goal, budget: Int) -> Result[Proof, String] {
     "primitive" => ["primitive"],
     "division" => ["division"],
     "definite" => ["definite"],
+    "complex" => ["complex"],
+    "ode" => ["ode"],
     _ => return Err("unknown relation"),
   }
   let mut reason = "no applicable rule"
@@ -175,4 +178,14 @@ pub fn rewrite_lemma(book: Array[Lemma], name: String, e: Expr, given: Given, re
     return Err("no matching term")
   }
   Ok(out)
+}
+
+pub fn prove_complex(a: Expr, b: Expr) -> Proof {
+  attempt(Goal { kind: "complex", lhs: a, rhs: b, .. })
+}
+pub fn ode_goal(ivp: IVP, forcing: Expr, candidate: Expr, x: String) -> Goal {
+  Goal { kind: "ode", lhs: forcing, rhs: candidate, variable: x, ivp: Some(ivp), .. }
+}
+pub fn prove_ode(ivp: IVP, forcing: Expr, candidate: Expr, x: String) -> Proof {
+  attempt(ode_goal(ivp, forcing, candidate, x))
 }

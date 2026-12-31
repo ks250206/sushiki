@@ -1,3 +1,6 @@
+import complex
+import calculus
+import ode.{IVP}
 import coeff_math
 import linear_bounds
 import expr
@@ -24,6 +27,7 @@ pub struct Goal {
   pub divisor: Option[Expr] = None,
   pub remainder: Option[Expr] = None,
   pub interval: Option[(Rational, Rational)] = None,
+  pub ivp: Option[IVP] = None,
 }
 pub struct Proof {
   pub verdict: Verdict,
@@ -52,6 +56,9 @@ fn tree(e: Expr) -> String {
 fn endpoint(t: Option[Rational]) -> String { match t { Some(v) => v.format(), None => "*" } }
 pub fn target(g: Goal) -> String {
   let mut key = field(g.kind) + field(g.variable) + field(g.start.to_string()) + tree(g.lhs) + tree(g.rhs)
+  if let Some(v) = g.ivp {
+    for n in [v.a, v.b, v.y0, v.dy0] { key += field(n.to_string()) }
+  }
   if let Some((lo, hi)) = g.interval {
     key += field(lo.format()) + field(hi.format())
   }
@@ -360,16 +367,130 @@ fn division_rule(g: Goal) -> Result[Proof, String] {
   }
   Ok(record(g, "division", lines.push("f = d*q + r"), []))
 }
+fn complex_rule(g: Goal) -> Result[Proof, String] {
+  let a = complex.complex_parts(g.lhs)?
+  let b = complex.complex_parts(g.rhs)?
+  let re = poly.expand(sub(a.re, b.re))?
+  let im = poly.expand(sub(a.im, b.im))?
+  let lines = ["Re(lhs - rhs) = " + show(re), "Im(lhs - rhs) = " + show(im)]
+  if re != int(0) || im != int(0) {
+    return Ok(rejected(g, "complex", lines))
+  }
+  Ok(record(g, "complex", lines, []))
+}
+
+// Map identical smooth calls to the same independent indeterminate. Only
+// vanishing in this larger polynomial ring establishes the identity.
+fn encode_ode(e: Expr, x: String) -> Result[Expr, String] {
+  match e {
+    Expr.Num(_) => Ok(e),
+    Expr.Var(y) if y == x => Ok(symbol("X")),
+    Expr.Sum(a, b) => Ok(add(encode_ode(a, x)?, encode_ode(b, x)?)),
+    Expr.Mul(a, b) => Ok(mul(encode_ode(a, x)?, encode_ode(b, x)?)),
+    Expr.Div(a, Expr.Num(b)) if b != q(0) => Ok(expr.div(encode_ode(a, x)?, Expr.Num(b))),
+    Expr.Pow(a, n) if n >= 0 && n <= 4096 => Ok(expr.pow(encode_ode(a, x)?, n)),
+    Expr.Call("sqrt", Expr.Num(v)) if v >= q(0) => Ok(symbol("R" + v.format())),
+    Expr.Call(f, a) if ["exp", "sin", "cos", "sinh", "cosh"].contains(f) => {
+      let _ = encode_ode(a, x)?
+      Ok(symbol("F" + tree(e)))
+    },
+    _ => Err("unsupported ODE expression"),
+  }
+}
+
+// Reduce even powers of nonnegative constant square roots exactly.
+fn ode_zero(e: Expr, x: String) -> Result[Bool, String] {
+  let mut terms: Array[poly.Term] = []
+  for t in poly.poly(encode_ode(e, x)?)? {
+    let mut c = t.c
+    let mut degree = 0
+    let mut powers: Array[(String, Int)] = []
+    for (name, n) in t.powers {
+      let mut k = n
+      if let Some(value) = name.strip_prefix("R") {
+        c = c.mul(rational_power(exact.rational(value)?, n / 2)?)?
+        k = n % 2
+      }
+      if k != 0 { powers = powers.push((name, k)) }
+      degree += k
+    }
+    terms = terms.push(poly.Term { powers, degree, c })
+  }
+  let delta = poly.poly(poly.rebuild(terms))?
+  if delta.is_empty() {
+    return Ok(true)
+  }
+  // A nonzero polynomial in X is an exact disproof. A relation involving
+  // transcendental atoms might simplify further and must stay unknown.
+  for t in delta {
+    for (name, n) in t.powers {
+      if name != "X" {
+        return Err("inconclusive ODE identity")
+      }
+    }
+  }
+  Ok(false)
+}
+
+fn ode_rule(g: Goal) -> Result[Proof, String] {
+  let v = g.ivp.ok_or("missing initial conditions")?
+  let x = g.variable
+  if poly.coefficients(g.lhs, x)?.len() > 65 {
+    return Err("forcing degree budget")
+  }
+  let y = g.rhs
+  let _ = encode_ode(y, x)?
+  let dy = calculus.diff(y, x)?
+  let mut lines: Array[String] = []
+  for (value, initial) in [(y, v.y0), (dy, v.dy0)] {
+    let at_zero = subs(value, x, int(0))
+    let label = if lines.is_empty() { "y(0)" } else { "y'(0)" }
+    lines = lines.push(label + " = " + show(at_zero) + ", expected " + initial.to_string())
+    if !ode_zero(sub(at_zero, int(initial)), x)? {
+      return Ok(rejected(g, "ode", lines))
+    }
+  }
+  let ddy = calculus.diff(dy, x)?
+  let residual = sub(add(add(ddy, mul(int(v.a), dy)), mul(int(v.b), y)), g.lhs)
+  // A nonzero residual or its derivative at the origin disproves the
+  // identity even when transcendental atoms prevent normalization.
+  match ode_zero(residual, x) {
+    Ok(true) => {},
+    Ok(false) => return Ok(rejected(g, "ode", lines.push("residual != 0"))),
+    Err("inconclusive ODE identity") => {
+      let mut r = residual
+      for k in 0..<3 {
+        if k > 0 { r = calculus.diff(r, x)? }
+        let value = subs(r, x, int(0))
+        if let Ok(false) = ode_zero(value, x) {
+          return Ok(rejected(g, "ode", lines.push("residual derivative order " + k.to_string() + " at 0 = " + show(value) + " != 0")))
+        }
+      }
+      return Err("inconclusive ODE identity")
+    },
+    Err(reason) => return Err(reason),
+  }
+  Ok(record(g, "ode", lines.push("y'' + a*y' + b*y - f = 0"), []))
+}
 pub fn apply_rule(g: Goal, rule: String, points: Array[String]) -> Result[Proof, String] {
+  if g.kind != "ode" && g.ivp != None {
+    return Err("unexpected initial conditions")
+  }
   if g.kind != "definite" && g.interval != None {
     return Err("unexpected interval")
   }
   if g.kind != "division" && (g.divisor != None || g.remainder != None) {
     return Err("unexpected division fields")
   }
-  if ["derivative", "primitive", "division", "definite"].contains(g.kind) {
+  if ["derivative", "primitive", "division", "definite", "complex", "ode"].contains(g.kind) {
     if g.given != Given.Real || g.variable == "" || g.kind != rule {
       return Err("expected an unconditional polynomial goal")
+    }
+    if rule == "complex" {
+      return complex_rule(g)
+    }
+    if rule == "ode" {
+      return ode_rule(g)
     }
     if rule == "definite" {
       return interval_rule(g)
@@ -431,7 +552,7 @@ pub fn apply_rule(g: Goal, rule: String, points: Array[String]) -> Result[Proof,
 }
 
 pub fn verify(g: Goal, p: Proof) -> Status {
-  if p.version != 2 || !["identity", "trig", "absolute", "poly", "fraction", "positive", "witness", "induction", "derivative", "primitive", "division", "definite"].contains(p.rule) {
+  if p.version != 2 || !["identity", "trig", "absolute", "poly", "fraction", "positive", "witness", "induction", "derivative", "primitive", "division", "definite", "complex", "ode"].contains(p.rule) {
     return Unsupported
   }
   if validate(g.given).is_err() || p.target != target(g) {

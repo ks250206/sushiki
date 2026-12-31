@@ -1,5 +1,6 @@
 """Cross-check the compiled Shiki playground with SymPy (development only)."""
 import json
+from math import isclose
 import subprocess
 import sympy as sp
 
@@ -159,3 +160,72 @@ for (op, a, b, expected), out in zip(extra, results, strict=True):
             assert value.is_Mul
         assert sp.simplify(value-expected) == 0, (op, a, value, expected)
 print(f"{len(extra)} additional SymPy comparisons passed")
+
+# Reconstruct complex results in SymPy. Check IVPs by differentiating
+# the returned solution and comparing both initial values independently.
+
+v5 = []
+coeffs = [(0, 0), (1, 0), (-1, 0), (2, 1), (-4, 4), (1, 2),
+          (0, -2), (3, 2), (0, 1), (2, 5), (-2, -3), (3, 1)]
+for k, (a, b) in enumerate(coeffs, 1):
+    t = sp.Rational(2*k-11, 4)
+    z = (k+sp.I)**3/(2-sp.I)
+    f = x**2+2*k*x+k*k+2
+    forcing = x*x/k + x - k
+    v5.extend([
+        ('rect', source(z), '', 'real', z),
+        ('complex', f'(x+{k}*I)^2', source(sp.expand((x+k*sp.I)**2)), 'real', True),
+        ('csolve', source(f), '', 'real', sp.solveset(f, x, domain=sp.S.Complexes)),
+        ('integrate', f'exp(-x^2+{k}*x-1)', '', 'real', sp.exp(-x**2+k*x-1)),
+        ('diff', f'erf({k}*x)', '', 'real', sp.diff(sp.erf(k*x), x)),
+        ('ode', source(forcing), '', f'{a},{b},{k},-1', (a,b,k,-1,forcing)),
+    ])
+    for fun in [sp.gamma, sp.erf, sp.erfc, sp.sinh, sp.cosh]:
+        v5.append(('special', fun.__name__+'(x)', str(float(t)), 'real', float(fun(t))))
+
+js = r"""
+import { calculate, evaluate } from './docs/engine.mjs'
+const tests = JSON.parse(process.argv[1])
+console.log(JSON.stringify(tests.map(([op,a,b,c])=>{
+    const result = calculate(op,a,b,c)
+    if (op==='complex' || op==='ode') {
+        const record = result.split('\n@@proof@@\n')[1]
+        if (!record || !result.startsWith('証明成立') || evaluate(op,a,b,c,record)!==result)
+            throw Error([op,a,b,c,result])
+    }
+    return result
+})))
+"""
+results = json.loads(subprocess.check_output(['node', '--input-type=module', '-e', js,
+    json.dumps([row[:4] for row in v5])]))
+
+
+def read_expr(text):
+    return sp.sympify(text.replace('^', '**').replace('pi()', 'pi'), locals={'x':x})
+
+
+for (op, a, b, c, expected), out in zip(v5, results, strict=True):
+    lines = out.splitlines()
+    assert lines[0] != 'エラー', (a, b, c, out)
+    if op == 'rect':
+        re, im = lines[0].replace('実部 = ','').split('　虚部 = ')
+        assert sp.simplify(read_expr(re)+sp.I*read_expr(im)-expected) == 0
+    elif op == 'csolve':
+        roots = [read_expr(t) for t in lines[0].removeprefix('x = ').split(', ')]
+        assert sp.FiniteSet(*roots) == expected, (a, roots, expected)
+    elif op == 'special':
+        assert isclose(float(lines[0]), expected, rel_tol=1e-12, abs_tol=1e-15), (a,b,out)
+    elif op == 'ode':
+        u = read_expr(lines[2].removeprefix('y = '))
+        v = sp.diff(u, x)
+        aa, bb, y0, dy0, f = expected
+        assert sp.simplify(u.subs(x,0)-y0) == 0 and sp.simplify(v.subs(x,0)-dy0) == 0
+        assert sp.simplify(sp.diff(v,x)+aa*v+bb*u-f) == 0, (a,c,u)
+    elif op == 'complex':
+        assert lines[0] == '証明成立'
+    else:
+        result = read_expr(lines[0])
+        if op == 'integrate':
+            result = sp.diff(result, x)
+        assert sp.simplify(result-expected) == 0, (a,result,expected)
+print(f"{len(v5)} complex, special function and ODE comparisons passed")

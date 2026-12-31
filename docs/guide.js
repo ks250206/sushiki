@@ -1,6 +1,11 @@
 const el = (id) => document.getElementById(id);
 const matrix = "2, 1, 0\n1, 2, 1\n0, 1, 2";
 const examples = {
+  ode: ["0", ""],
+  rect: ["(1+2*I)/(3-I)"],
+  complex: ["(x+I*y)*(x-I*y)", "x^2+y^2"],
+  csolve: ["x^2 + 2*x + 5"],
+  special: ["erf(x)", "1"],
   expand: ["(x + 1)^3"],
   simplify: ["sin(x)^2 + cos(x)^2"],
   factor: ["x^3 - 6*x^2 + 11*x - 6"],
@@ -47,9 +52,12 @@ const output = el("output"),
   file = el("file");
 const lemmas = new Map();
 const calculus = ["diff", "integrate", "derivative", "primitive", "definite"];
+const odeFields = ["ode-a", "ode-b", "ode-y", "ode-dy"];
 const isProof = () =>
   [
     "prove",
+    "ode",
+    "complex",
     "ge",
     "sum",
     "division",
@@ -58,6 +66,8 @@ const isProof = () =>
     "definite",
   ].includes(mode.value);
 function parameter() {
+  if (mode.value === "ode")
+    return odeFields.map((id) => el(id).value).join(",");
   const x = el("axis").value;
   if (mode.value === "definite")
     return [x, el("lower").value, el("upper").value].join(";");
@@ -76,6 +86,7 @@ function reset() {
   save.disabled = true;
   el("stop").hidden = true;
   math.replaceChildren();
+  el("plot-solution").hidden = true;
   for (const id of ["graph", "steps"]) {
     el(id).hidden = true;
     el(id).replaceChildren();
@@ -84,6 +95,12 @@ function reset() {
 }
 function select(op, args = examples[op]) {
   mode.value = op;
+  el("ode-fields").hidden = op !== "ode";
+  odeFields.forEach((id, i) => {
+    el(id).value = [2, 5, 1, -1][i];
+    el(id).required = op === "ode";
+    el(id).disabled = op !== "ode";
+  });
   left.value = args[0];
   el("axis").value = "x";
   el("calculus-fields").hidden = !calculus.includes(op);
@@ -102,7 +119,8 @@ function select(op, args = examples[op]) {
   el("from").hidden = op !== "sum";
   el("startAt").value = "1";
   el("rhs").hidden = args[1] === undefined;
-  right.required = !el("rhs").hidden;
+  right.required = !el("rhs").hidden && op !== "ode";
+  right.placeholder = op === "ode" ? "空欄なら自動で解きます" : "";
   el("hyp").hidden = !["prove", "ge", "simplify"].includes(op);
   el("records").hidden = !isProof();
   const mat = [
@@ -120,6 +138,11 @@ function select(op, args = examples[op]) {
     ? "行列（列はカンマ、行は改行で区切る）"
     : ({
         sum: "各項 f(n)",
+        ode: "右辺 f(x)（64次以下の多項式）",
+        rect: "複素数（虚数単位は大文字の I）",
+        complex: "左辺（虚数単位は大文字の I）",
+        csolve: "x の一次式または二次式（= 0）",
+        special: "式（例　erf(x)、gamma(x)、cosh(x)）",
         derivative: "元の多項式",
         definite: "被積分関数（多項式）",
         system: "1つ目の式（= 0）",
@@ -136,6 +159,8 @@ function select(op, args = examples[op]) {
   el("rhs-label").textContent =
     {
       sum: "和の候補 F(n)",
+      ode: "検査したい解 y(x)（任意）",
+      special: "x の値（整数または小数）",
       division: "割る多項式 d(x)",
       divrem: "割る多項式 d(x)",
       derivative: "偏導関数の候補",
@@ -199,6 +224,11 @@ function run(data = "") {
       showSteps(JSON.parse(record).steps, formula);
     }
     const lines = message.split("\n");
+    if (op === "ode" && record && lines[0] === "証明成立") {
+      const solution = lines[2].slice(4);
+      el("plot-solution").hidden = false;
+      el("plot-solution").onclick = () => select("plot", [solution, "0, 8"]);
+    }
     const canRender =
       lines.length === 2 &&
       lines[0] !== "エラー" &&
@@ -221,7 +251,7 @@ function run(data = "") {
       });
     }
     output.textContent = record
-      ? lines.slice(0, 2).join(" · ")
+      ? lines.slice(0, 2).join(" · ") + (op === "ode" ? "\n" + lines[2] : "")
       : canRender
         ? lines[0]
         : message;
@@ -347,6 +377,9 @@ function showSteps(steps, formula) {
   for (const step of steps) {
     const li = document.createElement("li");
     let tex;
+    if (step === "y'' + a*y' + b*y - f = 0") tex = "y''+ay'+by-f(x)=0";
+    if (step === "Re(lhs - rhs) = 0") tex = "\\operatorname{Re}(L-R)=0";
+    if (step === "Im(lhs - rhs) = 0") tex = "\\operatorname{Im}(L-R)=0";
     if (step.startsWith("b[n+1]"))
       tex = "b_{n+1}=\\frac{a_n}{n+1},\\quad b_0\\in\\mathbb{R}";
     if (step.startsWith("b[n]")) tex = "b_n=(n+1)a_{n+1}";
@@ -363,7 +396,13 @@ function showSteps(steps, formula) {
         .replace(/^partial = /, "偏導関数 = ")
         .replace(/^matched coefficients: (\d+)$/, "係数 $1 個が一致")
         .replace(/^exact interpolation: (\d+)$/, "厳密な補間に使用した点数　$1")
-        .replace(", expected ", "　正しい係数は ");
+        .replace("residual != 0", "方程式の左辺と右辺の差が 0 になりません")
+        .replace("residual derivative order ", "残差の微分次数 ")
+        .replace(" at 0 = ", "、原点での値 = ")
+        .replace(
+          ", expected ",
+          mode.value === "ode" ? "　指定値は " : "　正しい係数は ",
+        );
     list.append(li);
   }
 }

@@ -1,3 +1,5 @@
+pub import ode.{IVP, ode_second}
+pub import complex.{Complex, complex_parts, conjugate, complex_abs, rectangular, solve_complex}
 pub import series.{Series, series}
 import expr
 pub import context.{Given, validate, refine}
@@ -5,8 +7,8 @@ pub import roots.{SolutionSet, solve_set, Root, Isolation, SignChart, isolate, s
 pub import matrix.{LU, lu, Eigenspace, eigenvectors, Diagonalization, diagonalize, rref, rank, charpoly, det, inverse, matmul, linear_solve, eigenvalues}
 pub import calculus.{Transform, laplace_with_domain, Limit, limit_side, limit_infinity, diff_n, definite_q, diff, integrate, definite, taylor, limit, ode_linear, laplace, gradient, divergence, curl, bisect}
 pub import evidence.{Goal, Proof, Verdict, Status, verify, save_proof, load_proof}
-pub import proof.{Lemma, register_lemma, rewrite_lemma, integral_goal, prove_definite, prove_derivative, prove_primitive, prove_division, division_goal, telescope, prove, prove_sum_from, prove_equal, prove_under, prove_ge, prove_sum, check, check_chain}
-pub import expr.{Expr, int, symbol, add, sub, mul, div, pow, neg, call, sin, cos, sqrt, exp, subs, substitute, evalf}
+pub import proof.{prove_complex, ode_goal, prove_ode, Lemma, register_lemma, rewrite_lemma, integral_goal, prove_definite, prove_derivative, prove_primitive, prove_division, division_goal, telescope, prove, prove_sum_from, prove_equal, prove_under, prove_ge, prove_sum, check, check_chain}
+pub import expr.{gamma, erf, erfc, sinh, cosh, Expr, int, symbol, add, sub, mul, div, pow, neg, call, sin, cos, sqrt, exp, subs, substitute, evalf}
 pub import syntax.{parse_latex, parse, parse_with, Limits, show, latex}
 pub import poly.{poly_gcd, poly_lcm, solve_system, div_rem, expand, simplify, together, solve, factor, apart, cancel, Reduction}
 @test fn smoke() {
@@ -433,4 +435,92 @@ fn read(t: String) -> Expr { parse(t).unwrap() }
   assert parse_latex("\\frac{x}").is_err()
   assert parse_latex("\\unknown{x}").is_err()
   assert parse_latex("\\frac{1}{0}").is_err()
+}
+@test fn complex_ops() {
+  let z = complex_parts(read("(1+2*I)/(3-I)")).unwrap()
+  assert z.re == read("1/10") && z.im == read("7/10")
+  assert complex_parts(read("I^-3")).unwrap().im == int(1)
+  assert complex_parts(read("(x+I*y)^2")).unwrap().re == read("x^2-y^2")
+  assert complex_abs(complex_parts(read("3+4*I")).unwrap()) == int(5)
+  assert complex_parts(read("sqrt(-9)")).unwrap().im == int(3)
+  assert complex_parts(read("1/(1+I^2)")).is_err()
+  assert complex_parts(read("1/(x+I)")).is_err()
+  assert expand(read("I^2")).unwrap() == read("I^2")
+}
+@test fn complex_roots() {
+  let f = read("x^2-2*x+5")
+  let rs = solve_complex(f, "x").unwrap()
+  assert rs.len() == 2 && rs[0] == conjugate(rs[1])
+  for r in rs {
+    let z = complex_parts(subs(f, "x", rectangular(r))).unwrap()
+    assert z.re == int(0) && z.im == int(0)
+  }
+  assert solve_complex(read("x^2-2*x+1"), "x").unwrap().len() == 1
+  assert solve_complex(read("x^3+1"), "x").is_err()
+}
+
+@test fn special_values() {
+  assert read("gamma(1)") == int(1)
+  assert read("gamma(6)") == int(120)
+  assert read("gamma(5/2)") == read("3/4*sqrt(pi())")
+  assert read("gamma(-1/2)") == read("-2*sqrt(pi())")
+  assert evalf(read("gamma(0)"), "x", 0.0).is_err()
+  assert (evalf(read("gamma(x)"), "x", 0.5).unwrap() - 1.772453850905516).abs() < 0.00000000001
+  assert (evalf(read("erf(x)"), "x", 1.0).unwrap() - 0.842700792949715).abs() < 0.00000000001
+  assert evalf(read("erfc(x)"), "x", 8.0).unwrap() > 0.0
+  assert read("erf(0)+erfc(0)") == int(1)
+  assert parse_latex("\\Gamma(5)").unwrap() == int(24)
+}
+@test fn special_calculus() {
+  assert diff(read("sinh(x)"), "x").unwrap() == read("cosh(x)")
+  assert diff(read("erf(x)"), "x").unwrap() == read("2*exp(-x^2)/sqrt(pi())")
+  let p = integrate(read("exp(-x^2)"), "x").unwrap()
+  assert p == read("sqrt(pi())/2*erf(x)")
+  let v = definite(read("exp(-x^2)"), "x", 0, 1).unwrap()
+  assert (evalf(v, "x", 0.0).unwrap() - 0.746824132812427).abs() < 0.00000000001
+  assert integrate(read("exp(x^2)"), "x").is_err()
+}
+
+@test fn complex_certificates() {
+  let g = Goal { kind: "complex", lhs: read("(x+I*y)*(x-I*y)"), rhs: read("x^2+y^2"), .. }
+  let p = prove_complex(g.lhs, g.rhs)
+  assert p.verdict == Verdict.Proved
+  assert verify(g, load_proof(save_proof(p).unwrap()).unwrap()) == Status.Valid
+  assert verify(Goal { kind: "eq", ..g }, p) == Status.Invalid
+  assert prove_complex(read("I^2"), int(1)).verdict == Verdict.Disproved
+  assert prove_complex(read("1/(I^2+1)"), int(0)).verdict == Verdict.Unknown
+}
+@test fn ode_certificates() {
+  for (a, b) in [(0, 1), (2, 1), (3, 2), (1, 0), (0, 0), (0, 2), (0, -2), (3, 1), (2, 5)] {
+    let v = IVP { a, b, y0: 2, dy0: -1 }
+    let f = read("x^2/2+x-1")
+    let y = ode_second(v, f, "x").unwrap()
+    let g = ode_goal(v, f, y, "x")
+    let p = prove_ode(v, f, y, "x")
+    assert p.verdict == Verdict.Proved
+    assert verify(g, load_proof(save_proof(p).unwrap()).unwrap()) == Status.Valid
+    assert verify(Goal { ivp: Some(IVP { y0: 0, ..v }), ..g }, p) == Status.Invalid
+    assert prove_ode(v, f, y + 1, "x").verdict == Verdict.Disproved
+  }
+}
+@test fn ode_limits() {
+  let v = IVP { a: 0, b: 1, y0: 0, dy0: 1 }
+  assert ode_second(v, int(0), "t").unwrap() == read("sin(t)")
+  assert prove_ode(v, int(0), read("t"), "t").verdict == Verdict.Disproved
+  assert prove_ode(v, int(0), read("t/t"), "t").verdict == Verdict.Unknown
+  assert ode_second(v, read("sin(t)"), "t").is_err()
+  assert ode_second(v, read("t^65"), "t").is_err()
+}
+
+@test fn ode_replay_rejects_invalid_answers() {
+  let v = IVP { a: 0, b: 1, y0: 0, dy0: 1 }
+  let g = ode_goal(v, int(0), read("sin(2*x)/2"), "x")
+  let p = prove(g, 0).unwrap()
+  assert p.verdict == Verdict.Disproved
+  assert verify(g, p) == Status.Valid
+  assert verify(g, Proof { verdict: Verdict.Proved, ..p }) == Status.Invalid
+  let unsupported = ode_goal(v, int(0), read("sin(x) + abs(x)"), "x")
+  assert prove(unsupported, 0).unwrap().verdict == Verdict.Unknown
+  assert prove_ode(v, int(0), read("sin(x) + (x^2-1)/(x-1)"), "x").verdict == Verdict.Unknown
+  assert prove_ode(v, int(0), read("sin(x)"), "t").verdict == Verdict.Unknown
 }

@@ -1,0 +1,62 @@
+import expr.{Expr, q, int, symbol, sub, add, mul, div, neg, exp, sin, cos, sqrt}
+import poly
+import linear_bounds
+import std.exact.{Rational}
+
+// y'' + a*y' + b*y = f(x), y(0)=y0, y'(0)=dy0.
+pub struct IVP { pub a: Int, pub b: Int, pub y0: Int, pub dy0: Int }
+
+fn particular(ivp: IVP, f: Array[Rational]) -> Result[Array[Rational], String] {
+  if f.len() > 65 {
+    return Err("forcing degree budget")
+  }
+  let mut p: Array[Rational] = []
+  for i in 0..<(f.len() + 2) { p = p.push(q(0)) }
+  let mut i = f.len()
+  while i > 0 {
+    i -= 1
+    let j = linear_bounds.forcing_degree(i, ivp.a, ivp.b)
+    let k = q(i + 1)
+    let m = k * q(i + 2)
+    if j == i + 2 {
+      p[j] = f[i].div(m)?
+    } else {
+      let rest = f[i].sub(m.mul(p[i + 2])?)?
+      let r = q(ivp.a) * k
+      if j == i + 1 { p[j] = rest.div(r)? }
+      else { p[j] = rest.sub(r.mul(p[i + 1])?)?.div(q(ivp.b))? }
+    }
+  }
+  Ok(p)
+}
+pub fn ode_second(ivp: IVP, forcing: Expr, x: String) -> Result[Expr, String] {
+  if x == "" {
+    return Err("expected variable")
+  }
+  let p = particular(ivp, poly.coefficients(forcing, x)?)?
+  let t = symbol(x)
+  let a = q(ivp.a)
+  let alpha = -a / q(2)
+  let disc = a * a - q(4) * q(ivp.b)
+  let u = q(ivp.y0) - p[0]
+  let v = q(ivp.dy0) - p[1] - alpha * u
+  let envelope = exp(mul(Expr.Num(alpha), t))
+  let homogeneous = if disc == q(0) {
+    mul(envelope, add(Expr.Num(u), mul(Expr.Num(v), t)))
+  } else {
+    let radical = sqrt(Expr.Num(disc.abs()))
+    let omega = mul(Expr.Num(q(1) / q(2)), radical)
+    // Rationalize v/omega to keep all symbolic denominators constant.
+    let w = mul(Expr.Num(q(2) * v / disc.abs()), radical)
+    if disc < q(0) {
+      let phase = mul(omega, t)
+      mul(envelope, add(mul(Expr.Num(u), cos(phase)), mul(w, sin(phase))))
+    } else {
+      let half = Expr.Num(q(1) / q(2))
+      let fast = exp(mul(add(Expr.Num(alpha), omega), t))
+      let slow = exp(mul(sub(Expr.Num(alpha), omega), t))
+      add(mul(mul(half, add(Expr.Num(u), w)), fast), mul(mul(half, sub(Expr.Num(u), w)), slow))
+    }
+  }
+  Ok(add(poly.from_coeff(p, x), homogeneous))
+}

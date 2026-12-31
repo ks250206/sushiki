@@ -604,3 +604,26 @@ button:disabled {
   overflow-wrap: anywhere;
   font-weight: normal;
 }
+
+.ode-law {
+  margin: 8px 0;
+  padding: 8px 16px;
+  font:
+    italic 20px Georgia,
+    serif;
+  color: var(--green);
+  background: #eff4eb;
+  border-radius: 6px;
+}
+#ode-fields label {
+  margin: 3px 0 10px;
+}
+#plot-solution {
+  color: var(--green);
+}
+
+@media (max-width: 490px) {
+  #math:has(.mtable) {
+    font-size: 15px;
+  }
+}

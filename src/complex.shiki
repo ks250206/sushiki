@@ -1,0 +1,84 @@
+// The regular expression language remains real. Only this API interprets I.
+import expr.{Expr, int, q, add, sub, mul, div, neg, pow, sqrt, symbol}
+import poly
+
+pub struct Complex { pub re: Expr, pub im: Expr }
+
+pub fn conjugate(z: Complex) -> Complex {
+  Complex { re: z.re, im: neg(z.im) }
+}
+pub fn complex_abs(z: Complex) -> Expr {
+  sqrt(poly.simplify(add(pow(z.re, 2), pow(z.im, 2))))
+}
+pub fn rectangular(z: Complex) -> Expr { add(z.re, mul(z.im, symbol("I"))) }
+
+fn product(a: Complex, b: Complex) -> Result[Complex, String] {
+  let re = poly.expand(sub(mul(a.re, b.re), mul(a.im, b.im)))?
+  let im = poly.expand(add(mul(a.re, b.im), mul(a.im, b.re)))?
+  Ok(Complex { re, im })
+}
+fn reciprocal(z: Complex) -> Result[Complex, String] {
+  let d = poly.expand(add(pow(z.re, 2), pow(z.im, 2)))?
+  if let Expr.Num(c) = d {
+    if c == q(0) {
+      return Err("complex division by zero")
+    }
+    return Ok(Complex { re: poly.expand(div(z.re, d))?, im: poly.expand(div(neg(z.im), d))? })
+  }
+  Err("expected constant complex denominator")
+}
+pub fn complex_parts(e: Expr) -> Result[Complex, String] {
+  let zero = int(0)
+  match e {
+    Expr.Num(_) => Ok(Complex { re: e, im: zero }),
+    Expr.Var("I") => Ok(Complex { re: zero, im: int(1) }),
+    Expr.Var(_) => Ok(Complex { re: e, im: zero }),
+    Expr.Sum(a, b) => {
+      let u = complex_parts(a)?
+      let v = complex_parts(b)?
+      Ok(Complex { re: poly.expand(add(u.re, v.re))?, im: poly.expand(add(u.im, v.im))? })
+    },
+    Expr.Mul(a, b) => product(complex_parts(a)?, complex_parts(b)?),
+    Expr.Div(a, b) => product(complex_parts(a)?, reciprocal(complex_parts(b)?)?),
+    Expr.Pow(a, n) if n >= -1024 && n <= 1024 => {
+      let mut base = complex_parts(a)?
+      if n < 0 { base = reciprocal(base)? }
+      let mut k = n.abs()
+      let mut z = Complex { re: int(1), im: zero }
+      while k > 0 {
+        if k % 2 == 1 { z = product(z, base)? }
+        k = k / 2
+        if k > 0 { base = product(base, base)? }
+      }
+      Ok(z)
+    },
+    Expr.Call("sqrt", Expr.Num(v)) if v < q(0) => {
+      let y = sqrt(Expr.Num(-v))
+      if let Expr.Num(_) = y {
+        return Ok(Complex { re: zero, im: y })
+      }
+      Err("irrational imaginary coefficient")
+    },
+    _ => Err("expected a polynomial in real variables and I"),
+  }
+}
+
+// Distinct roots of a real rational linear or quadratic polynomial.
+pub fn solve_complex(e: Expr, x: String) -> Result[Array[Complex], String] {
+  let c = poly.coefficients(e, x)?
+  if c.len() > 3 {
+    return Err("complex solver degree exceeds two")
+  }
+  if c.len() == 3 {
+    let d = c[1] * c[1] - q(4) * c[2] * c[0]
+    if d < q(0) {
+      let re = Expr.Num(-c[1] / (q(2) * c[2]))
+      let im = div(sqrt(Expr.Num(-d)), Expr.Num(q(2) * c[2].abs()))
+      let z = Complex { re, im }
+      return Ok([conjugate(z), z])
+    }
+  }
+  let mut out: Array[Complex] = []
+  for r in poly.solve(e, x)? { out = out.push(Complex { re: r, im: int(0) }) }
+  Ok(out)
+}
