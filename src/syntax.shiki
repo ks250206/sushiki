@@ -1,0 +1,168 @@
+import expr.{Expr, int, symbol, neg, add, sub, mul, div, pow, call}
+import std.exact
+
+fn digit(c: Char) -> Bool { c >= '0' && c <= '9' }
+fn letter(c: Char) -> Bool { c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') }
+
+fn tokens(s: String) -> Result[Array[String], String] {
+  if s.len() > 2048 {
+    return Err("input too long")
+  }
+  let cs: Array[Char] = s.chars().collect()
+  let mut ts: Array[String] = []
+  let mut i = 0
+  while i < cs.len() {
+    let c = cs[i]
+    i += 1
+    if [' ', '\t', '\r', '\n'].contains(c) { continue }
+    let mut w = c.to_string()
+    if letter(c) || digit(c) {
+      while i < cs.len() && (digit(cs[i]) || (letter(c) && letter(cs[i]))) {
+        w += cs[i].to_string()
+        i += 1
+      }
+    } else if !['+', '-', '*', '/', '^', '(', ')'].contains(c) {
+      return Err("unexpected character: " + w)
+    }
+    if w.len() > 128 || ts.len() >= 192 {
+      return Err("expression limit")
+    }
+    ts = ts.push(w)
+  }
+  Ok(ts.push(""))
+}
+
+// Recursive descent with a sentinel. Only literal integer powers are accepted.
+fn primary(ts: Array[String], i: Int, depth: Int) -> Result[(Expr, Int), String] {
+  if depth > 40 {
+    return Err("nesting limit")
+  }
+  let w = ts[i]
+  if w == "(" {
+    let (a, j) = sum_expr(ts, i + 1, depth + 1)?
+    if ts[j] != ")" {
+      return Err("missing )")
+    }
+    return Ok((a, j + 1))
+  }
+  if w == "" {
+    return Err("expected expression")
+  }
+  let cs: Array[Char] = w.chars().collect()
+  if digit(cs[0]) {
+    return Ok((Expr.Num(exact.rational(w)?), i + 1))
+  }
+  if !letter(cs[0]) {
+    return Err("unexpected token: " + w)
+  }
+  if ts[i + 1] != "(" {
+    return Ok((symbol(w), i + 1))
+  }
+  if !["sin", "cos", "tan", "sqrt", "abs", "exp", "ln"].contains(w) {
+    return Err("unknown function: " + w)
+  }
+  let (a, j) = primary(ts, i + 1, depth + 1)?
+  Ok((call(w, a), j))
+}
+fn unary(ts: Array[String], i: Int, d: Int) -> Result[(Expr, Int), String] {
+  if d > 40 {
+    return Err("nesting limit")
+  }
+  if ts[i] == "-" || ts[i] == "+" {
+    let (a, j) = unary(ts, i + 1, d + 1)?
+    if ts[i] == "-" {
+      return Ok((neg(a), j))
+    }
+    return Ok((a, j))
+  }
+  let (a, j) = primary(ts, i, d)?
+  if ts[j] != "^" {
+    return Ok((a, j))
+  }
+  let minus = ts[j + 1] == "-"
+  let k = if minus { j + 2 } else { j + 1 }
+  let n = ts[k].to_int().ok_or("expected integer exponent")?
+  if n > 64 {
+    return Err("power limit")
+  }
+  Ok((pow(a, if minus { -n } else { n }), k + 1))
+}
+fn product(ts: Array[String], i: Int, d: Int) -> Result[(Expr, Int), String] {
+  let (a, j) = unary(ts, i, d)?
+  let mut out = a
+  let mut k = j
+  while ts[k] == "*" || ts[k] == "/" {
+    let (b, l) = unary(ts, k + 1, d)?
+    if ts[k] == "/" && b == int(0) {
+      return Err("division by zero")
+    }
+    out = if ts[k] == "*" { mul(out, b) } else { div(out, b) }
+    k = l
+  }
+  Ok((out, k))
+}
+fn sum_expr(ts: Array[String], i: Int, d: Int) -> Result[(Expr, Int), String] {
+  let (a, j) = product(ts, i, d)?
+  let mut out = a
+  let mut k = j
+  while ts[k] == "+" || ts[k] == "-" {
+    let (b, l) = product(ts, k + 1, d)?
+    out = if ts[k] == "+" { add(out, b) } else { sub(out, b) }
+    k = l
+  }
+  Ok((out, k))
+}
+pub fn parse(s: String) -> Result[Expr, String] {
+  let ts = tokens(s)?
+  let (e, i) = sum_expr(ts, 0, 0)?
+  if ts[i] != "" {
+    return Err("unexpected token: " + ts[i])
+  }
+  Ok(e)
+}
+
+fn group(s: String, wrap: Bool) -> String { if wrap { "(" + s + ")" } else { s } }
+fn render(e: Expr, p: Int, tex: Bool) -> String {
+  match e {
+    Expr.Num(n) => {
+      let s = n.format()
+      if let Some((a, b)) = s.split_once("/") {
+        if tex {
+          return "\\frac{" + a + "}{" + b + "}"
+        }
+        return group(s, p > 2)
+      }
+      group(s, p > 2 && s.starts_with("-"))
+    },
+    Expr.Var(x) => if tex { x.replace("_", "\\_") } else { x },
+    Expr.Sum(a, b) => {
+      let right = render(b, 1, tex)
+      let tail = match right.strip_prefix("-") { Some(t) => " - " + t, None => " + " + right }
+      group(render(a, 1, tex) + tail, p > 1)
+    },
+    Expr.Mul(a, b) => {
+      let op = if tex { " \\cdot " } else { "*" }
+      let front = if a == int(-1) { "-" } else { render(a, 2, tex) + op }
+      group(front + render(b, 2, tex), p > 2)
+    },
+    Expr.Div(a, b) => if tex { "\\frac{" + render(a, 0, tex) + "}{" + render(b, 0, tex) + "}" }
+    else { group(render(a, 2, tex) + "/" + render(b, 3, tex), p > 2) },
+    Expr.Pow(a, n) => {
+      let power = if tex { "{" + n.to_string() + "}" } else { n.to_string() }
+      group(render(a, 4, tex) + "^" + power, p > 3)
+    },
+    Expr.Call(f, a) => {
+      let s = render(a, 0, tex)
+      if tex && f == "sqrt" {
+        return "\\sqrt{" + s + "}"
+      }
+      if tex && f == "abs" {
+        return "|" + s + "|"
+      }
+      let prefix = if tex { "\\" } else { "" }
+      prefix + f + "(" + s + ")"
+    },
+  }
+}
+pub fn show(e: Expr) -> String { render(e, 0, false) }
+pub fn latex(e: Expr) -> String { render(e, 0, true) }

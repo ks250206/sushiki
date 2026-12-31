@@ -1,0 +1,224 @@
+import expr.{Expr, q, int, symbol, add, sub, neg, mul, div, pow, call, exp, sin, cos, sqrt, depends, subs, evalf, total}
+import poly.{simplify, coefficients}
+
+fn derivative(e: Expr, x: String) -> Result[Expr, String] {
+  if !depends(e, x) {
+    return Ok(int(0))
+  }
+  match e {
+    Expr.Num(_) => Ok(int(0)), Expr.Var(_) => Ok(int(1)),
+    Expr.Sum(a, b) => Ok(add(derivative(a, x)?, derivative(b, x)?)),
+    Expr.Mul(a, b) => Ok(add(mul(derivative(a, x)?, b), mul(a, derivative(b, x)?))),
+    Expr.Div(a, b) => Ok(div(sub(mul(derivative(a, x)?, b), mul(a, derivative(b, x)?)), pow(b, 2))),
+    Expr.Pow(a, n) => {
+      if n == 0 {
+        return Ok(int(0))
+      }
+      if n < -10000 || n > 10000 {
+        return Err("exponent limit")
+      }
+      Ok(mul(mul(int(n), pow(a, n - 1)), derivative(a, x)?))
+    },
+    Expr.Call(f, a) => {
+      let d = match f {
+        "sin" => cos(a), "cos" => neg(sin(a)), "tan" => div(int(1), pow(cos(a), 2)),
+        "ln" => div(int(1), a), "exp" => exp(a), "sqrt" => div(int(1), mul(int(2), sqrt(a))),
+        "abs" => div(a, call("abs", a)), _ => return Err("unsupported derivative"),
+      }
+      Ok(mul(d, derivative(a, x)?))
+    },
+  }
+}
+pub fn diff(e: Expr, x: String) -> Result[Expr, String] { Ok(simplify(derivative(e, x)?)) }
+
+fn primitive(e: Expr, x: String) -> Result[Expr, String] {
+  let v = symbol(x)
+  if !depends(e, x) {
+    return Ok(mul(e, v))
+  }
+  match e {
+    Expr.Sum(a, b) => Ok(add(primitive(a, x)?, primitive(b, x)?)),
+    Expr.Mul(a, b) if !depends(a, x) => Ok(mul(a, primitive(b, x)?)),
+    Expr.Mul(a, b) if !depends(b, x) => Ok(mul(b, primitive(a, x)?)),
+    Expr.Div(a, b) if !depends(b, x) => Ok(div(primitive(a, x)?, b)),
+    Expr.Div(a, b) if !depends(a, x) && b == v => Ok(mul(a, call("ln", call("abs", v)))),
+    Expr.Var(_) => Ok(div(pow(v, 2), int(2))),
+    Expr.Pow(a, n) if a == v && n >= -64 && n <= 64 => {
+      if n == -1 {
+        return Ok(call("ln", call("abs", v)))
+      }
+      Ok(div(pow(v, n + 1), int(n + 1)))
+    },
+    Expr.Call(f, a) => {
+      let c = coefficients(a, x)?
+      if c.len() != 2 {
+        return Err("expected linear argument")
+      }
+      let numerator = match f {
+        "sin" => neg(cos(a)), "cos" => sin(a), "exp" => exp(a),
+        _ => return Err("unsupported integral"),
+      }
+      Ok(div(numerator, Expr.Num(c[1])))
+    },
+    _ => Err("unsupported integral"),
+  }
+}
+pub fn integrate(e: Expr, x: String) -> Result[Expr, String] {
+  Ok(simplify(primitive(simplify(e), x)?))
+}
+// Only total integrands: evaluating a primitive across a pole is unsound.
+pub fn definite(e: Expr, x: String, lo: Int, hi: Int) -> Result[Expr, String] {
+  if !total(e) {
+    return Err("continuity not established")
+  }
+  let p = integrate(e, x)?
+  Ok(simplify(sub(subs(p, x, int(hi)), subs(p, x, int(lo)))))
+}
+pub fn taylor(e: Expr, x: String, center: Int, order: Int) -> Result[Expr, String] {
+  if order < 0 || order > 12 || !total(e) {
+    return Err("series domain or order")
+  }
+  let mut d = e
+  let mut fac = 1
+  let mut p = int(0)
+  let h = sub(symbol(x), int(center))
+  for k in 0..<(order + 1) {
+    if k > 0 { d = diff(d, x)?
+      fac *= k
+    }
+    let v = subs(d, x, int(center))
+    if !total(v) {
+      return Err("singular derivative")
+    }
+    p = add(p, mul(div(v, int(fac)), pow(h, k)))
+  }
+  Ok(simplify(p))
+}
+pub fn limit(e: Expr, x: String, point: Int) -> Result[Expr, String] {
+  if total(e) {
+    return Ok(simplify(subs(e, x, int(point))))
+  }
+  if e == div(sin(symbol(x)), symbol(x)) && point == 0 {
+    return Ok(int(1))
+  }
+  if let Expr.Div(a, b) = e {
+    let _ = coefficients(a, x)?
+    let v = coefficients(b, x)?
+    if v.len() == 1 && v[0] == q(0) {
+      return Err("zero denominator")
+    }
+    let mut num = a
+    let mut den = b
+    for k in 0..<v.len() {
+      let n = simplify(subs(num, x, int(point)))
+      let d = simplify(subs(den, x, int(point)))
+      if d != int(0) {
+        return Ok(div(n, d))
+      }
+      if n != int(0) {
+        return Err("pole")
+      }
+      num = diff(num, x)?
+      den = diff(den, x)?
+    }
+  }
+  Err("unsupported limit")
+}
+
+// y' = a*y + b, y(0) = y0
+pub fn ode_linear(a: Int, b: Int, y0: Expr, x: String) -> Result[Expr, String] {
+  if depends(y0, x) {
+    return Err("initial value depends on independent variable")
+  }
+  if a == 0 {
+    return Ok(add(y0, mul(int(b), symbol(x))))
+  }
+  let offset = div(int(b), int(a))
+  Ok(sub(mul(add(y0, offset), exp(mul(int(a), symbol(x)))), offset))
+}
+// Unilateral transform. Caller must retain the half-plane of convergence.
+pub fn laplace(e: Expr, t: String, s: String) -> Result[Expr, String] {
+  if s == t || depends(e, s) {
+    return Err("transform variable must be fresh")
+  }
+  let z = symbol(s)
+  if !depends(e, t) {
+    return Ok(div(e, z))
+  }
+  match e {
+    Expr.Sum(a, b) => Ok(add(laplace(a, t, s)?, laplace(b, t, s)?)),
+    Expr.Mul(a, b) if !depends(a, t) => Ok(mul(a, laplace(b, t, s)?)),
+    Expr.Var(_) => Ok(div(int(1), pow(z, 2))),
+    Expr.Pow(a, n) if a == symbol(t) && n >= 0 && n <= 64 => {
+      let mut f = q(1)
+      for i in 1..<(n + 1) { f = f * q(i) }
+      Ok(div(Expr.Num(f), pow(z, n + 1)))
+    },
+    Expr.Call(f, a) => {
+      let c = coefficients(a, t)?
+      if c.len() != 2 || c[0] != q(0) {
+        return Err("expected k*t")
+      }
+      let k = Expr.Num(c[1])
+      let d = add(pow(z, 2), pow(k, 2))
+      match f {
+        "exp" => Ok(div(int(1), sub(z, k))), "sin" => Ok(div(k, d)), "cos" => Ok(div(z, d)),
+        _ => Err("unsupported transform"),
+      }
+    },
+    _ => Err("unsupported transform"),
+  }
+}
+pub fn gradient(e: Expr, xs: Array[String]) -> Result[Array[Expr], String] {
+  let mut g: Array[Expr] = []
+  for x in xs { g = g.push(diff(e, x)?) }
+  Ok(g)
+}
+pub fn divergence(v: Array[Expr], xs: Array[String]) -> Result[Expr, String] {
+  if v.len() != xs.len() {
+    return Err("shape mismatch")
+  }
+  let mut d = int(0)
+  for i in 0..<xs.len() { d = add(d, diff(v[i], xs[i])?) }
+  Ok(simplify(d))
+}
+pub fn curl(v: Array[Expr], xs: Array[String]) -> Result[Array[Expr], String] {
+  if v.len() != 3 || xs.len() != 3 {
+    return Err("expected dimension 3")
+  }
+  let mut out: Array[Expr] = []
+  for i in 0..<3 {
+    let j = (i + 1) % 3
+    let k = (i + 2) % 3
+    out = out.push(simplify(sub(diff(v[k], xs[j])?, diff(v[j], xs[k])?)))
+  }
+  Ok(out)
+}
+
+pub fn bisect(e: Expr, x: String, lo: F64, hi: F64, tol: F64) -> Result[F64, String] {
+  if !lo.is_finite() || !hi.is_finite() || lo >= hi || !tol.is_finite() || tol <= 0.0 {
+    return Err("bad interval or tolerance")
+  }
+  let mut a = lo
+  let mut b = hi
+  let u = evalf(e, x, a)?
+  let v = evalf(e, x, b)?
+  if u.abs() <= tol {
+    return Ok(a)
+  }
+  if v.abs() <= tol {
+    return Ok(b)
+  }
+  if (u < 0.0) == (v < 0.0) {
+    return Err("root not bracketed")
+  }
+  for i in 0..<128 {
+    let mid = a / 2.0 + b / 2.0
+    let r = evalf(e, x, mid)?
+    if r.abs() <= tol {
+      return Ok(mid)
+    }
+    if (r < 0.0) == (u < 0.0) { a = mid } else { b = mid }
+  }
+  Err("residual too large")
+}

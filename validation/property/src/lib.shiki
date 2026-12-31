@@ -1,0 +1,14 @@
+import akashi as a
+import sushiki as s
+
+@test fn shifted_cube() {
+  let config = a.Config { seed: 701, trials: 64, .. }
+  let result = a.check(a.int_range(-1000, 1000).unwrap(), config, fn(n: Int) {
+    let x = s.symbol("x")
+    let e = s.pow(s.add(x, s.int(n)), 3)
+    let d = s.mul(s.int(3), s.pow(s.add(x, s.int(n)), 2))
+    let p = s.prove_equal(s.diff(e, "x").unwrap(), d)
+    if p.verdict == s.Verdict.Proved { a.Pass } else { a.Fail("derivative", "shifted cube") }
+  }).unwrap()
+  assert result.stop == a.Passed
+}

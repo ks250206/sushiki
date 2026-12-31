@@ -1,0 +1,5 @@
+/target/
+
+/docs/engine.mjs*
+**/target/
+/validation/property/shiki.lock

@@ -1,0 +1,167 @@
+import std.exact
+import std.exact.{Rational}
+
+pub enum Expr {
+  Num(Rational),
+  Var(String),
+  Sum(Expr, Expr),
+  Mul(Expr, Expr),
+  Div(Expr, Expr),
+  Pow(Expr, Int),
+  Call(String, Expr),
+}
+
+pub fn q(n: Int) -> Rational { exact.rational_from_int(n) }
+pub fn int(n: Int) -> Expr { Num(q(n)) }
+pub fn symbol(name: String) -> Expr { Var(name) }
+
+// Only erase a subtree if it cannot introduce a hole in the real domain.
+pub fn total(e: Expr) -> Bool {
+  match e {
+    Num(_) => true, Var(_) => true,
+    Sum(a, b) => total(a) && total(b),
+    Mul(a, b) => total(a) && total(b),
+    Div(a, Num(b)) => b != q(0) && total(a),
+    Pow(a, n) => n >= 0 && total(a),
+    Call(f, a) => ["exp", "sin", "cos", "abs"].contains(f) && total(a),
+    _ => false,
+  }
+}
+pub fn add(a: Expr, b: Expr) -> Expr {
+  if a == int(0) {
+    return b
+  }
+  if b == int(0) {
+    return a
+  }
+  match (a, b) {
+    (Num(x), Num(y)) => Num(x + y),
+    _ => Sum(a, b),
+  }
+}
+pub fn mul(a: Expr, b: Expr) -> Expr {
+  if a == int(1) {
+    return b
+  }
+  if b == int(1) {
+    return a
+  }
+  if (a == int(0) && total(b)) || (b == int(0) && total(a)) {
+    return int(0)
+  }
+  match (a, b) {
+    (Num(x), Num(y)) => Num(x * y),
+    (Num(x), Mul(Num(y), z)) => mul(Num(x * y), z),
+    _ => Mul(a, b),
+  }
+}
+pub fn neg(a: Expr) -> Expr { mul(int(-1), a) }
+pub fn sub(a: Expr, b: Expr) -> Expr { add(a, neg(b)) }
+pub fn div(a: Expr, b: Expr) -> Expr {
+  if b == int(1) {
+    return a
+  }
+  match (a, b) {
+    (Num(x), Num(y)) if y != q(0) => Num(x / y),
+    _ => Div(a, b),
+  }
+}
+// Polynomial convention: x^0 = 1, including at x = 0.
+pub fn pow(a: Expr, n: Int) -> Expr {
+  if n == 0 && total(a) {
+    return int(1)
+  }
+  if n == 1 {
+    return a
+  }
+  if let Num(x) = a {
+    if n >= 0 && n <= 64 && x.format().len() <= 512 {
+      let mut y = q(1)
+      for i in 0..<n { y = y * x }
+      return Num(y)
+    }
+  }
+  Pow(a, n)
+}
+pub fn call(f: String, a: Expr) -> Expr {
+  if a == int(0) {
+    if ["sin", "tan", "sqrt", "abs"].contains(f) {
+      return int(0)
+    }
+    if f == "cos" || f == "exp" {
+      return int(1)
+    }
+  }
+  if a == int(1) && f == "ln" {
+    return int(0)
+  }
+  if let Num(x) = a {
+    if f == "abs" {
+      return Num(x.abs())
+    }
+    if f == "sqrt" && x >= q(0) {
+      let p = x.numerator().isqrt().unwrap()
+      let r = x.denominator().isqrt().unwrap()
+      if p * p == x.numerator() && r * r == x.denominator() {
+        return Num(p.to_rational() / r.to_rational())
+      }
+    }
+  }
+  Call(f, a)
+}
+pub fn sin(a: Expr) -> Expr { call("sin", a) }
+pub fn cos(a: Expr) -> Expr { call("cos", a) }
+pub fn exp(a: Expr) -> Expr { call("exp", a) }
+pub fn sqrt(a: Expr) -> Expr { call("sqrt", a) }
+
+pub fn depends(e: Expr, x: String) -> Bool {
+  match e {
+    Num(_) => false, Var(v) => v == x,
+    Sum(a, b) => depends(a, x) || depends(b, x),
+    Mul(a, b) => depends(a, x) || depends(b, x),
+    Div(a, b) => depends(a, x) || depends(b, x),
+    Pow(a, _) => depends(a, x), Call(_, a) => depends(a, x),
+  }
+}
+pub fn subs(e: Expr, x: String, v: Expr) -> Expr {
+  match e {
+    Num(_) => e, Var(y) => if y == x { v } else { e },
+    Sum(a, b) => add(subs(a, x, v), subs(b, x, v)),
+    Mul(a, b) => mul(subs(a, x, v), subs(b, x, v)),
+    Div(a, b) => div(subs(a, x, v), subs(b, x, v)),
+    Pow(a, n) => pow(subs(a, x, v), n),
+    Call(f, a) => call(f, subs(a, x, v)),
+  }
+}
+fn finite(x: F64) -> Result[F64, String] {
+  if x.is_finite() { Ok(x) } else { Err("non-finite value") }
+}
+pub fn evalf(e: Expr, x: String, t: F64) -> Result[F64, String] {
+  match e {
+    Num(v) => {
+      let a = finite(v.numerator().format().to_f64().ok_or("numerator")?)?
+      let b = finite(v.denominator().format().to_f64().ok_or("denominator")?)?
+      finite(a / b)
+    },
+    Var(y) => if y == x { finite(t) } else { Err("unbound variable: " + y) },
+    Sum(a, b) => finite(evalf(a, x, t)? + evalf(b, x, t)?),
+    Mul(a, b) => finite(evalf(a, x, t)? * evalf(b, x, t)?),
+    Div(a, b) => {
+      let d = evalf(b, x, t)?
+      if d == 0.0 {
+        return Err("division by zero")
+      }
+      finite(evalf(a, x, t)? / d)
+    },
+    Pow(a, n) => finite(evalf(a, x, t)?.pow(n.to_f64())),
+    Call(f, a) => {
+      let z = evalf(a, x, t)?
+      match f {
+        "sin" => finite(z.sin()), "cos" => finite(z.cos()),
+        "tan" => finite(z.tan()), "exp" => finite(z.exp()),
+        "ln" => finite(z.ln()), "sqrt" => finite(z.sqrt()),
+        "abs" => finite(z.abs()), _ => Err("unknown function"),
+      }
+    },
+  }
+}

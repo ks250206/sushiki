@@ -1,0 +1,53 @@
+import sushiki as s
+
+fn compute(mode: String, left: String, right: String, assumption: String) -> Result[String, String] {
+  let a = s.parse(left)?
+  if mode == "prove" || mode == "ge" || mode == "sum" {
+    let b = s.parse(right)?
+    let h = match assumption {
+      "positive" => s.Given.Nonnegative("x"),
+      "nonzero" => s.Given.Nonzero("x"),
+      _ => s.Given.Real,
+    }
+    let p = match mode {
+      "ge" => s.prove_ge(a, b, h),
+      "sum" => s.prove_sum(a, b, "n"),
+      _ => s.prove_under(a, b, h),
+    }
+    let status = match p.verdict {
+      s.Verdict.Proved => "証明成立",
+      s.Verdict.Disproved => "反例あり",
+      s.Verdict.Conditional => "条件付き",
+      s.Verdict.Unknown => "判定不能",
+    }
+    let mut lines = [status]
+    if mode == "prove" && p.verdict == s.Verdict.Proved {
+      lines = lines.push(if s.check(a, b, h, p) { "再検査に成功" } else { "再検査の対象外または上限超過" })
+    }
+    return Ok(lines.concat(p.steps).join("\n"))
+  }
+  if mode == "solve" {
+    let roots = s.solve(a, "x")?
+    let mut vals: Array[String] = []
+    for root in roots { vals = vals.push(s.show(root)) }
+    if vals.is_empty() {
+      return Ok("実数解なし")
+    }
+    return Ok("x = " + vals.join(", "))
+  }
+  let value = match mode {
+    "diff" => s.diff(a, "x")?,
+    "integrate" => s.integrate(a, "x")?,
+    "factor" => s.factor(a, "x")?,
+    "series" => s.taylor(a, "x", 0, 5)?,
+    "simplify" => s.simplify(a),
+    _ => s.expand(a)?,
+  }
+  Ok(s.show(value) + "\n" + s.latex(value))
+}
+
+pub fn calculate(mode: String, left: String, right: String, assumption: String) -> String {
+  match compute(mode, left, right, assumption) {
+    Ok(v) => v, Err(msg) => "エラー\n" + msg,
+  }
+}

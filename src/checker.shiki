@@ -1,0 +1,103 @@
+import bounds
+// Independent polynomial identity check by interpolation over Q.
+// For each variable with degree bound d, specialize at 0,...,d.
+// A polynomial of degree <= d vanishing at d+1 distinct points is zero.
+// Only recurse into polynomial expressions with constant nonzero divisors.
+import expr.{Expr, q}
+import std.exact.{Rational}
+
+fn bound(e: Expr) -> Result[(Int, Array[String]), String] {
+  match e {
+    Expr.Num(_) => Ok((0, [])),
+    Expr.Var(x) => Ok((1, [x])),
+    Expr.Sum(a, b) => {
+      let (d, v) = bound(a)?
+      let (k, w) = bound(b)?
+      Ok((d.max(k), v.concat(w)))
+    },
+    Expr.Mul(a, b) => {
+      let (d, v) = bound(a)?
+      let (k, w) = bound(b)?
+      if d + k > 64 {
+        return Err("degree limit")
+      }
+      Ok((d + k, v.concat(w)))
+    },
+    Expr.Div(a, b) => {
+      let (_, v) = bound(b)?
+      if !v.is_empty() || at(b, [], [])? == q(0) {
+        return Err("domain")
+      }
+      bound(a)
+    },
+    Expr.Pow(a, n) if n >= 0 && n <= 64 => {
+      let (d, v) = bound(a)?
+      if d * n > 64 {
+        return Err("degree limit")
+      }
+      Ok((d * n, v))
+    },
+    _ => Err("outside polynomial fragment"),
+  }
+}
+pub fn at(e: Expr, names: Array[String], values: Array[Int]) -> Result[Rational, String] {
+  match e {
+    Expr.Num(c) => Ok(c),
+    Expr.Var(x) => {
+      for i in 0..<names.len() {
+        if names[i] == x && i < values.len() {
+          return Ok(q(values[i]))
+        }
+      }
+      Err("free variable")
+    },
+    Expr.Sum(a, b) => at(a, names, values)?.add(at(b, names, values)?),
+    Expr.Mul(a, b) => at(a, names, values)?.mul(at(b, names, values)?),
+    Expr.Div(a, b) => at(a, names, values)?.div(at(b, names, values)?),
+    Expr.Pow(a, n) if n >= -64 && n <= 64 => {
+      let base = at(a, names, values)?
+      let mut r = q(1)
+      for i in 0..<n.abs() { r = r.mul(base)? }
+      if n < 0 {
+        return q(1).div(r)
+      }
+      Ok(r)
+    },
+    Expr.Call("abs", a) => Ok(at(a, names, values)?.abs()),
+    Expr.Call("sqrt", a) => {
+      let x = at(a, names, values)?
+      let y = x.numerator().isqrt()?.to_rational().div(x.denominator().isqrt()?.to_rational())?
+      if y.mul(y)? == x {
+        return Ok(y)
+      }
+      Err("irrational")
+    },
+    _ => Err("not exact"),
+  }
+}
+pub fn interpolate(e: Expr) -> Result[Int, String] {
+  let (d, vs) = bound(e)?
+  let mut names: Array[String] = []
+  let mut count = 1
+  for v in vs {
+    if !names.contains(v) {
+      count = bounds.next_grid(count, d)
+      if count < 0 {
+        return Err("grid limit")
+      }
+      names = names.push(v)
+    }
+  }
+  for i in 0..<count {
+    let mut k = i
+    let mut values: Array[Int] = []
+    for v in names {
+      values = values.push(k % (d + 1))
+      k = k / (d + 1)
+    }
+    if at(e, names, values)? != q(0) {
+      return Err("nonzero")
+    }
+  }
+  Ok(count)
+}

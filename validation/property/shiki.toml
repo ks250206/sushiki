@@ -1,0 +1,8 @@
+[package]
+name = "properties"
+version = "0.1.0"
+edition = "2026"
+
+[dependencies]
+sushiki = { path = "../.." }
+akashi = { git = "https://github.com/ks250206/akashi.git", rev = "0019a99a4ad9d16dbd09202fb6217adc00dd6962" }

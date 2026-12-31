@@ -1,0 +1,228 @@
+import expr
+import expr.{Expr, q, int, symbol, mul, add, sub, div, neg, pow, sqrt, call}
+import std.exact.{Rational}
+
+// Sparse polynomial. A monomial is a sorted list with repetitions.
+// No string encoding, so user-supplied variable names cannot collide.
+pub struct Term { pub vars: Array[String], pub c: Rational }
+pub fn term(v: Array[String], c: Rational) -> Term { Term { vars: v, c } }
+fn before(a: Array[String], b: Array[String]) -> Bool {
+  if a.len() != b.len() {
+    return a.len() > b.len()
+  }
+  for i in 0..<a.len() { if a[i] != b[i] {
+    return a[i] < b[i]
+  }
+  }
+  false
+}
+fn insert(ts: Array[Term], t: Term) -> Result[Array[Term], String] {
+  if t.c == q(0) {
+    return Ok(ts)
+  }
+  let mut out: Array[Term] = []
+  let mut placed = false
+  for a in ts {
+    if a.vars == t.vars {
+      let c = a.c.add(t.c)?
+      if c != q(0) { out = out.push(term(a.vars, c)) }
+      placed = true
+    } else {
+      if !placed && before(t.vars, a.vars) {
+        out = out.push(t)
+        placed = true
+      }
+      out = out.push(a)
+    }
+  }
+  if !placed { out = out.push(t) }
+  if out.len() > 128 {
+    return Err("term limit")
+  }
+  Ok(out)
+}
+fn times(a: Array[Term], b: Array[Term]) -> Result[Array[Term], String] {
+  if a.len() * b.len() > 2048 {
+    return Err("product limit")
+  }
+  let mut ts: Array[Term] = []
+  for u in a {
+    for v in b {
+      if u.vars.len() + v.vars.len() > 64 {
+        return Err("degree limit")
+      }
+      ts = insert(ts, term(u.vars.concat(v.vars).sorted(), u.c.mul(v.c)?))?
+    }
+  }
+  Ok(ts)
+}
+pub fn poly(e: Expr) -> Result[Array[Term], String] {
+  match e {
+    Expr.Num(c) => insert([], term([], c)),
+    Expr.Var(x) => Ok([term([x], q(1))]),
+    Expr.Sum(a, b) => {
+      let mut ts = poly(a)?
+      let more = poly(b)?
+      for t in more { ts = insert(ts, t)? }
+      Ok(ts)
+    },
+    Expr.Mul(a, b) => times(poly(a)?, poly(b)?),
+    Expr.Div(a, b) => {
+      let d = poly(b)?
+      if d.len() != 1 || d[0].vars.len() != 0 {
+        return Err("expected nonzero constant denominator")
+      }
+      times(poly(a)?, [term([], q(1).div(d[0].c)?)])
+    },
+    Expr.Pow(a, n) if n >= 0 && n <= 64 => {
+      let base = poly(a)?
+      let mut ts = [term([], q(1))]
+      for i in 0..<n { ts = times(ts, base)? }
+      Ok(ts)
+    },
+    _ => Err("expected polynomial"),
+  }
+}
+pub fn rebuild(ts: Array[Term]) -> Expr {
+  let mut e = int(0)
+  for t in ts {
+    let mut m = Expr.Num(t.c)
+    let mut i = 0
+    while i < t.vars.len() {
+      let x = t.vars[i]
+      let mut k = i + 1
+      while k < t.vars.len() && t.vars[k] == x { k += 1 }
+      m = mul(m, pow(symbol(x), k - i))
+      i = k
+    }
+    e = add(e, m)
+  }
+  e
+}
+pub fn expand(e: Expr) -> Result[Expr, String] { Ok(rebuild(poly(e)?)) }
+
+pub fn pythagoras(e: Expr) -> Bool {
+  match e {
+    Expr.Sum(Expr.Pow(Expr.Call(f, x), 2), Expr.Pow(Expr.Call(g, y), 2)) =>
+    x == y && expr.total(x) && ((f == "sin" && g == "cos") || (f == "cos" && g == "sin")),
+    _ => false,
+  }
+}
+pub fn simplify(e: Expr) -> Expr {
+  if let Ok(p) = expand(e) {
+    return p
+  }
+  if pythagoras(e) {
+    return int(1)
+  }
+  match e {
+    Expr.Sum(a, b) => add(simplify(a), simplify(b)),
+    Expr.Mul(a, b) => mul(simplify(a), simplify(b)),
+    Expr.Div(a, b) => div(simplify(a), simplify(b)),
+    Expr.Pow(a, n) => pow(simplify(a), n),
+    Expr.Call("sqrt", Expr.Pow(a, 2)) => call("abs", simplify(a)),
+    Expr.Call(f, a) => call(f, simplify(a)),
+    _ => e,
+  }
+}
+
+// Common denominator without cancelling factors which may vanish.
+fn fraction(e: Expr) -> (Expr, Expr) {
+  match e {
+    Expr.Div(a, b) => (a, b),
+    Expr.Sum(a, b) => {
+      let (u, v) = fraction(a)
+      let (r, s) = fraction(b)
+      (add(mul(u, s), mul(r, v)), mul(v, s))
+    },
+    Expr.Mul(a, b) => {
+      let (u, v) = fraction(a)
+      let (r, s) = fraction(b)
+      (mul(u, r), mul(v, s))
+    },
+    _ => (e, int(1)),
+  }
+}
+pub fn together(e: Expr) -> Expr {
+  let (a, b) = fraction(e)
+  div(simplify(a), simplify(b))
+}
+
+// Coefficients in ascending degree, including internal zeros.
+pub fn coefficients(e: Expr, x: String) -> Result[Array[Rational], String] {
+  let mut out = [q(0)]
+  let ts = poly(e)?
+  for t in ts {
+    for y in t.vars { if y != x {
+      return Err("expected one variable")
+    }
+    }
+    while out.len() <= t.vars.len() { out = out.push(q(0)) }
+    out[t.vars.len()] = t.c
+  }
+  Ok(out)
+}
+pub fn solve(e: Expr, x: String) -> Result[Array[Expr], String] {
+  let c = coefficients(e, x)?
+  if c.len() == 1 {
+    if c[0] == q(0) {
+      return Err("all real numbers")
+    }
+    return Ok([])
+  }
+  if c.len() == 2 {
+    return Ok([Expr.Num(-c[0] / c[1])])
+  }
+  if c.len() != 3 {
+    return Err("degree exceeds two")
+  }
+  let d = c[1] * c[1] - q(4) * c[2] * c[0]
+  if d < q(0) {
+    return Ok([])
+  }
+  let b = Expr.Num(-c[1])
+  let a = Expr.Num(q(2) * c[2])
+  if d == q(0) {
+    return Ok([div(b, a)])
+  }
+  let r = sqrt(Expr.Num(d))
+  Ok([div(sub(b, r), a), div(add(b, r), a)])
+}
+pub fn factor(e: Expr, x: String) -> Result[Expr, String] {
+  let c = coefficients(e, x)?
+  if c.len() <= 2 {
+    return expand(e)
+  }
+  let roots = solve(e, x)?
+  if roots.is_empty() {
+    return expand(e)
+  }
+  let a = sub(symbol(x), roots[0])
+  let b = if roots.len() == 1 { a } else { sub(symbol(x), roots[1]) }
+  Ok(mul(Expr.Num(c[2]), mul(a, b)))
+}
+
+// Exact long division. Keep the original domain as an explicit side condition.
+pub struct Reduction { pub value: Expr, pub nonzero: Expr }
+pub fn cancel(e: Expr, x: String) -> Result[Reduction, String] {
+  let (a, b) = fraction(e)
+  let mut u = coefficients(a, x)?
+  let v = coefficients(b, x)?
+  let n = v.len() - 1
+  if v[n] == q(0) {
+    return Err("zero denominator")
+  }
+  let mut value = int(0)
+  let mut k = u.len() - 1
+  while k >= n {
+    let c = u[k] / v[n]
+    value = add(value, mul(Expr.Num(c), pow(symbol(x), k - n)))
+    for j in 0..<v.len() { u[k - n + j] = u[k - n + j] - c * v[j] }
+    k -= 1
+  }
+  for r in u { if r != q(0) {
+    return Err("nonzero remainder")
+  }
+  }
+  Ok(Reduction { value, nonzero: b })
+}

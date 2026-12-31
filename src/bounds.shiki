@@ -1,0 +1,12 @@
+// Each new axis contributes degree+1 distinct interpolation points.
+// -1 signals a replay that exceeds the point budget.
+pub fn next_grid(count: Int, degree: Int) -> Int
+  requires count >= 1 && count <= 512
+  requires degree >= 0 && degree <= 64
+  ensures result == -1 || (result >= count && result <= 512)
+  ensures result == -1 || result == count * (degree + 1)
+  ensures (result == -1) == (count * (degree + 1) > 512)
+{
+  let n = count * (degree + 1)
+  if n > 512 { -1 } else { n }
+}

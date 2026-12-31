@@ -1,0 +1,111 @@
+import expr
+import expr.{Expr, int, add, sub, mul, neg, div, pow, sqrt}
+import poly.{simplify}
+
+// Small dense symbolic matrices. Divisors in the adjugate formula are
+// retained so the caller can inspect the nonsingularity condition.
+fn shape(a: Array[Array[Expr]]) -> Result[Int, String] {
+  let n = a.len()
+  if n == 0 || n > 4 {
+    return Err("expected size 1..4")
+  }
+  for row in a { if row.len() != n {
+    return Err("expected square matrix")
+  }
+  }
+  Ok(n)
+}
+fn minor(a: Array[Array[Expr]], r: Int, c: Int) -> Array[Array[Expr]] {
+  let mut m: Array[Array[Expr]] = []
+  for i in 0..<a.len() {
+    if i == r { continue }
+    let mut row: Array[Expr] = []
+    for j in 0..<a.len() { if j != c { row = row.push(a[i][j]) } }
+    m = m.push(row)
+  }
+  m
+}
+fn determinant(a: Array[Array[Expr]]) -> Expr {
+  if a.is_empty() {
+    return int(1)
+  }
+  if a.len() == 1 {
+    return a[0][0]
+  }
+  let mut d = int(0)
+  for j in 0..<a.len() {
+    let t = mul(a[0][j], determinant(minor(a, 0, j)))
+    d = if j % 2 == 0 { add(d, t) } else { sub(d, t) }
+  }
+  simplify(d)
+}
+pub fn det(a: Array[Array[Expr]]) -> Result[Expr, String] {
+  let _ = shape(a)?
+  Ok(determinant(a))
+}
+pub fn inverse(a: Array[Array[Expr]]) -> Result[Array[Array[Expr]], String] {
+  let d = det(a)?
+  if d == int(0) {
+    return Err("singular matrix")
+  }
+  let mut out: Array[Array[Expr]] = []
+  for i in 0..<a.len() {
+    let mut row: Array[Expr] = []
+    for j in 0..<a.len() {
+      let m = determinant(minor(a, j, i))
+      let c = if (i + j) % 2 == 0 { m } else { neg(m) }
+      row = row.push(div(c, d))
+    }
+    out = out.push(row)
+  }
+  Ok(out)
+}
+pub fn matmul(a: Array[Array[Expr]], b: Array[Array[Expr]]) -> Result[Array[Array[Expr]], String] {
+  if a.is_empty() || b.is_empty() || b[0].is_empty() {
+    return Err("empty matrix")
+  }
+  for row in b { if row.len() != b[0].len() {
+    return Err("ragged matrix")
+  }
+  }
+  let mut out: Array[Array[Expr]] = []
+  for row in a {
+    if row.len() != b.len() {
+      return Err("shape mismatch")
+    }
+    let mut vals: Array[Expr] = []
+    for j in 0..<b[0].len() {
+      let mut val = int(0)
+      for k in 0..<b.len() { val = add(val, mul(row[k], b[k][j])) }
+      vals = vals.push(simplify(val))
+    }
+    out = out.push(vals)
+  }
+  Ok(out)
+}
+pub fn linear_solve(a: Array[Array[Expr]], b: Array[Expr]) -> Result[Array[Expr], String] {
+  let inv = inverse(a)?
+  if a.len() != b.len() {
+    return Err("shape mismatch")
+  }
+  let mut out: Array[Expr] = []
+  for row in inv {
+    let mut v = int(0)
+    for i in 0..<b.len() { v = add(v, mul(row[i], b[i])) }
+    out = out.push(simplify(v))
+  }
+  Ok(out)
+}
+pub fn eigenvalues(a: Array[Array[Expr]]) -> Result[Array[Expr], String] {
+  if shape(a)? != 2 {
+    return Err("expected 2x2")
+  }
+  let tr = add(a[0][0], a[1][1])
+  let d = simplify(sub(pow(tr, 2), mul(int(4), determinant(a))))
+  if let Expr.Num(n) = d {
+    if n < expr.q(0) {
+      return Err("non-real eigenvalues")
+    }
+  }
+  Ok([div(sub(tr, sqrt(d)), int(2)), div(add(tr, sqrt(d)), int(2))])
+}
