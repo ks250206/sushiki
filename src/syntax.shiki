@@ -197,3 +197,111 @@ fn render(e: Expr, p: Int, tex: Bool) -> String {
 }
 pub fn show(e: Expr) -> String { render(e, 0, false) }
 pub fn latex(e: Expr) -> String { render(e, 0, true) }
+
+// Read only the documented math subset. No macro expansion or TeX execution.
+fn tex_group(cs: Array[Char], start: Int, end: Char, depth: Int) -> Result[(String, Int), String] {
+  if depth > 40 {
+    return Err("LaTeX nesting limit")
+  }
+  let mut i = start
+  let mut out = ""
+  let mut adjacent = false
+  while i < cs.len() {
+    let c = cs[i]
+    i += 1
+    if c == end {
+      return Ok((out, i))
+    }
+    if ['+', '-', '*', '/'].contains(c) {
+      out += c.to_string()
+      adjacent = false
+      continue
+    }
+    if c == '^' {
+      if !adjacent || i == cs.len() {
+        return Err("expected exponent")
+      }
+      let braced = cs[i] == '{'
+      if braced { i += 1 }
+      out += "^"
+      if braced && i < cs.len() && cs[i] == '-' { out += "-"
+        i += 1
+      }
+      if i >= cs.len() || !digit(cs[i]) {
+        return Err("expected integer exponent")
+      }
+      while i < cs.len() && digit(cs[i]) {
+        out += cs[i].to_string()
+        i += 1
+        if !braced { break }
+      }
+      if braced {
+        if i >= cs.len() || cs[i] != '}' {
+          return Err("unclosed exponent")
+        }
+        i += 1
+      }
+      continue
+    }
+    if adjacent { out += "*" }
+    adjacent = true
+    if digit(c) {
+      out += c.to_string()
+      while i < cs.len() && (digit(cs[i]) || cs[i] == '.') {
+        out += cs[i].to_string()
+        i += 1
+      }
+    } else if letter(c) && c != '_' {
+      out += c.to_string()
+    } else if c == '(' || c == '{' {
+      let close = if c == '(' { ')' } else { '}' }
+      let (v, j) = tex_group(cs, i, close, depth + 1)?
+      out += "(" + v + ")"
+      i = j
+    } else if c == '\\' {
+      let mut name = ""
+      while i < cs.len() && letter(cs[i]) {
+        name += cs[i].to_string()
+        i += 1
+      }
+      if name == "pi" { out += "pi()"
+        continue
+      }
+      if !["frac", "sqrt", "sin", "cos", "tan", "exp", "ln"].contains(name) {
+        return Err("unsupported LaTeX command")
+      }
+      if i >= cs.len() || (cs[i] != '{' && cs[i] != '(') {
+        return Err("expected grouped argument")
+      }
+      let close = if cs[i] == '(' { ')' } else { '}' }
+      let (a, j) = tex_group(cs, i + 1, close, depth + 1)?
+      i = j
+      if name == "frac" {
+        if i >= cs.len() || cs[i] != '{' {
+          return Err("missing denominator")
+        }
+        let (b, k) = tex_group(cs, i + 1, '}', depth + 1)?
+        out += "((" + a + ")/(" + b + "))"
+        i = k
+      } else { out += name + "(" + a + ")" }
+    } else {
+      return Err("unexpected LaTeX character")
+    }
+  }
+  if depth > 0 {
+    return Err("missing closing delimiter")
+  }
+  Ok((out, i))
+}
+pub fn parse_latex(s: String) -> Result[Expr, String] {
+  if s.len() > 8192 {
+    return Err("LaTeX input too long")
+  }
+  let raw = s.replace("\\left(", "(").replace("\\right)", ")").replace("\\cdot", "*").replace("\\times", "*").replace(" ", "").replace("\n", "").replace("\t", "")
+  let cs: Array[Char] = raw.chars().collect()
+  let (text, pos) = tex_group(cs, 0, '$', 0)?
+  if pos != cs.len() || raw.contains("$") {
+    return Err("omit math delimiters")
+  }
+  parse(text)
+}

@@ -420,7 +420,7 @@ pub fn solve(e: Expr, x: String) -> Result[Array[Expr], String] {
   for r in more { if !roots.contains(r) { roots = roots.push(r) } }
   Ok(roots)
 }
-pub fn factor(e: Expr, x: String) -> Result[Expr, String] {
+fn factor_simple(e: Expr, x: String) -> Result[Expr, String] {
   let mut a = coefficients(e, x)?
   let mut out = int(1)
   if a.len() == 5 && a[1] == q(0) && a[3] == q(0) {
@@ -466,4 +466,140 @@ pub fn apart(e: Expr, x: String) -> Result[Reduction, String] {
     v = divide(v, linear).0
   }
   Ok(Reduction { value: out, ..reduced })
+}
+
+// Normalize over Q so multiplication by a nonzero constant is immaterial.
+fn bounded_pair(a: Expr, b: Expr, x: String) -> Result[(Array[Rational], Array[Rational]), String] {
+  let u = coefficients(a, x)?
+  let v = coefficients(b, x)?
+  if u.len().max(v.len()) > 129 {
+    return Err("polynomial gcd degree budget")
+  }
+  Ok((u, v))
+}
+pub fn poly_gcd(a: Expr, b: Expr, x: String) -> Result[Expr, String] {
+  let (u, v) = bounded_pair(a, b, x)?
+  Ok(from_coeff(common(u, v), x))
+}
+pub fn poly_lcm(a: Expr, b: Expr, x: String) -> Result[Expr, String] {
+  let (u, v) = bounded_pair(a, b, x)?
+  if u == [q(0)] || v == [q(0)] {
+    return Ok(int(0))
+  }
+  let left = monic(divide(u, common(u, v)).0)
+  expand(mul(from_coeff(left, x), from_coeff(monic(v), x)))
+}
+
+// Square-free decomposition separates repeated irreducible factors too.
+pub fn factor(e: Expr, x: String) -> Result[Expr, String] {
+  let a = coefficients(e, x)?
+  if a.len() <= 3 || a.len() > 129 {
+    return factor_simple(e, x)
+  }
+  let mut d: Array[Rational] = []
+  for i in 1..<a.len() { d = d.push(a[i].mul(q(i))?) }
+  let mut g = common(a, d)
+  if g.len() == 1 {
+    return factor_simple(e, x)
+  }
+  let mut w = divide(monic(a), g).0
+  let mut result = Expr.Num(a[a.len() - 1])
+  let mut k = 1
+  while w.len() > 1 {
+    let y = common(w, g)
+    let z = divide(w, y).0
+    if z.len() > 1 {
+      let part = factor_simple(from_coeff(z, x), x)?
+      result = mul(result, pow(part, k))
+    }
+    g = divide(g, y).0
+    w = y
+    k += 1
+  }
+  Ok(result)
+}
+
+// Solve a pair of polynomial equations, both expressed with zero RHS.
+// Substitution is reversible because the isolated variable has a nonzero
+// constant coefficient. No division by an expression in the other variable.
+fn isolate_variable(e: Expr, x: String) -> Result[Expr, String] {
+  let mut c = q(0)
+  let mut rest: Array[Term] = []
+  for t in poly(e)? {
+    let mut used = false
+    for (name, n) in t.powers {
+      if name == x {
+        if t.degree != 1 {
+          return Err("not affine in variable")
+        }
+        c = t.c
+        used = true
+      }
+    }
+    if !used { rest = rest.push(t) }
+  }
+  if c == q(0) {
+    return Err("no pivot")
+  }
+  expand(div(neg(rebuild(rest)), Expr.Num(c)))
+}
+pub fn solve_system(f: Expr, g: Expr, x: String, y: String) -> Result[Array[(Expr, Expr)], String] {
+  if x == y || x == "" || y == "" {
+    return Err("expected distinct variables")
+  }
+  let a = expand(f)?
+  let b = expand(g)?
+  for t in poly(a)?.concat(poly(b)?) {
+    if t.degree > 16 {
+      return Err("system degree budget")
+    }
+    for (name, n) in t.powers {
+      if name != x && name != y {
+        return Err("unexpected variable")
+      }
+    }
+  }
+  let equations = [a, b, expand(add(a, b))?, expand(sub(a, b))?]
+  for i in 0..<equations.len() {
+    let other = if i == 0 { b } else { a }
+    for u in [x, y] {
+      let v = if u == x { y } else { x }
+      if let Ok(value) = isolate_variable(equations[i], u) {
+        let reduced = expand(expr.subs(other, u, value))?
+        if reduced == int(0) {
+          return Err("infinitely many solutions")
+        }
+        if let Ok(rs) = solve(reduced, v) {
+          let mut pairs: Array[(Expr, Expr)] = []
+          for r in rs {
+            let s = simplify(expr.subs(value, v, r))
+            pairs = pairs.push(if u == x { (s, r) } else { (r, s) })
+          }
+          return Ok(pairs)
+        }
+      }
+    }
+  }
+  // A triangular pair may start with a higher degree equation.
+  for i in 0..<equations.len() {
+    let other = if i == 0 { b } else { a }
+    for u in [x, y] {
+      let v = if u == x { y } else { x }
+      if !expr.depends(equations[i], v) {
+        if let Ok(rs) = solve(equations[i], u) {
+          let mut pairs: Array[(Expr, Expr)] = []
+          let mut complete = true
+          for r in rs {
+            if let Ok(values) = solve(expr.subs(other, u, r), v) {
+              for s in values { pairs = pairs.push(if u == x { (r, s) } else { (s, r) }) }
+            } else { complete = false }
+          }
+          if complete {
+            return Ok(pairs)
+          }
+        }
+      }
+    }
+  }
+  Err("unsupported or non-isolated system")
 }

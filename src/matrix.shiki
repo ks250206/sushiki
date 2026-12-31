@@ -265,3 +265,124 @@ pub fn eigenvalues(a: Array[Array[Expr]]) -> Result[Array[Expr], String] {
   }
   Ok([div(sub(tr, sqrt(d)), int(2)), div(add(tr, sqrt(d)), int(2))])
 }
+
+pub struct LU {
+  pub permutation: Array[Array[Expr]],
+  pub lower: Array[Array[Expr]],
+  pub upper: Array[Array[Expr]],
+}
+// PA = LU. An exchange must also move the multipliers already recorded.
+pub fn lu(a: Array[Array[Expr]]) -> Result[LU, String] {
+  let n = shape(a)?
+  if !rational(a) {
+    return Err("requires rational entries")
+  }
+  let mut p = identity(n)
+  let mut l = p
+  let mut u = a
+  for k in 0..<n {
+    let mut i = k
+    while i < n && u[i][k] == int(0) { i += 1 }
+    if i == n { continue }
+    if i != k {
+      u = swap(u, i, k)
+      p = swap(p, i, k)
+      let mut row = l[k]
+      let mut other = l[i]
+      for j in 0..<k {
+        row[j] = l[i][j]
+        other[j] = l[k][j]
+      }
+      l[k] = row
+      l[i] = other
+    }
+    for r in (k + 1)..<n {
+      let c = div(u[r][k], u[k][k])
+      let mut factors = l[r]
+      factors[k] = c
+      l[r] = factors
+      let mut dst = u[r]
+      for j in k..<n { dst[j] = sub(dst[j], mul(c, u[k][j])) }
+      u[r] = dst
+    }
+  }
+  Ok(LU { permutation: p, lower: l, upper: u })
+}
+
+pub struct Eigenspace {
+  pub value: Expr,
+  pub multiplicity: Int,
+  pub basis: Array[Array[Expr]],
+}
+pub fn eigenvectors(a: Array[Array[Expr]]) -> Result[Array[Eigenspace], String] {
+  let n = shape(a)?
+  if !rational(a) {
+    return Err("requires rational entries")
+  }
+  let values = eigenvalues(a)?
+  let mut seen: Array[Expr] = []
+  let mut out: Array[Eigenspace] = []
+  for v in values {
+    if seen.contains(v) { continue }
+    seen = seen.push(v)
+    if !rational([[v]]) {
+      return Err("requires rational eigenvalues")
+    }
+    let mut count = 0
+    for w in values { if w == v { count += 1 } }
+    let mut m = a
+    for i in 0..<n {
+      let mut row = m[i]
+      row[i] = sub(row[i], v)
+      m[i] = row
+    }
+    let (rows, r) = reduce_rows(m, n)?
+    let mut pivots: Array[Int] = []
+    for i in 0..<r {
+      let mut j = 0
+      while j < n && rows[i][j] == int(0) { j += 1 }
+      pivots = pivots.push(j)
+    }
+    let mut basis: Array[Array[Expr]] = []
+    for free in 0..<n {
+      if pivots.contains(free) { continue }
+      let mut vector: Array[Expr] = []
+      for j in 0..<n { vector = vector.push(if j == free { int(1) } else { int(0) }) }
+      for i in 0..<r { vector[pivots[i]] = neg(rows[i][free]) }
+      basis = basis.push(vector)
+    }
+    if basis.is_empty() {
+      return Err("invalid eigenvalue")
+    }
+    out = out.push(Eigenspace { value: v, multiplicity: count, basis })
+  }
+  Ok(out)
+}
+pub struct Diagonalization {
+  pub vectors: Array[Array[Expr]],
+  pub diagonal: Array[Array[Expr]],
+}
+// Columns of P are a basis, so AP = PD.
+pub fn diagonalize(a: Array[Array[Expr]]) -> Result[Diagonalization, String] {
+  let spaces = eigenvectors(a)?
+  let mut p = identity(a.len())
+  let mut d = p
+  let mut k = 0
+  for space in spaces {
+    for vector in space.basis {
+      let mut diag = d[k]
+      diag[k] = space.value
+      d[k] = diag
+      for j in 0..<a.len() {
+        let mut row = p[j]
+        row[k] = vector[j]
+        p[j] = row
+      }
+      k += 1
+    }
+  }
+  if k != a.len() {
+    return Err("not diagonalizable")
+  }
+  Ok(Diagonalization { vectors: p, diagonal: d })
+}

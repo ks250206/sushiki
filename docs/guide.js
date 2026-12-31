@@ -13,8 +13,18 @@ const examples = {
   sum: ["n", "n*(n + 1)/2"],
   divrem: ["x^3 + 2", "x - 1"],
   division: ["x^3 + 2", "x - 1", "x^2 + x + 1", "3"],
-  derivative: ["(x + 1)^3 / 3", "x^2 + 2*x + 1"],
-  primitive: ["x^2 + 2*x + 1", "(x + 1)^3 / 3 + 7"],
+  derivative: ["x^2*y^3 + y", "2*x*y^3"],
+  primitive: ["2*x*y^3", "x^2*y^3 + y"],
+  definite: ["x*y + 1", "2*y + 2"],
+  system: ["x^2 + y^2 - 5", "x + y - 3"],
+  gcd: ["(x-1)^2*(x+2)", "(x-1)*(x+3)"],
+  lcm: ["(x-1)^2*(x+2)", "(x-1)*(x+3)"],
+  latex: ["\\frac{3x^{2}y}{2} + \\sqrt{4}"],
+  plot: ["x^3 - 3*x", "-2.5, 2.5"],
+  lu: ["0, 2\n3, 4"],
+  eigenvectors: ["2, 1\n1, 2"],
+  diagonalize: ["2, 1\n1, 2"],
+  lemma: [""],
   limit: ["(1-cos(x))/x^2", "0"],
   cancel: ["(x^2-1)/(x^2+x)"],
   apart: ["1/(x^2-1)"],
@@ -35,9 +45,23 @@ const output = el("output"),
   math = el("math"),
   save = el("save"),
   file = el("file");
+const lemmas = new Map();
+const calculus = ["diff", "integrate", "derivative", "primitive", "definite"];
 const isProof = () =>
-  ["prove", "ge", "sum", "division", "derivative", "primitive"].includes(mode.value);
+  [
+    "prove",
+    "ge",
+    "sum",
+    "division",
+    "derivative",
+    "primitive",
+    "definite",
+  ].includes(mode.value);
 function parameter() {
+  const x = el("axis").value;
+  if (mode.value === "definite")
+    return [x, el("lower").value, el("upper").value].join(";");
+  if (calculus.includes(mode.value)) return x === "x" ? "real" : x;
   if (mode.value === "sum") return el("startAt").value;
   if (mode.value === "division")
     return [el("quotient").value, el("remainder").value].join(";");
@@ -52,10 +76,22 @@ function reset() {
   save.disabled = true;
   el("stop").hidden = true;
   math.replaceChildren();
+  for (const id of ["graph", "steps"]) {
+    el(id).hidden = true;
+    el(id).replaceChildren();
+  }
+  el("register").hidden = true;
 }
 function select(op, args = examples[op]) {
   mode.value = op;
   left.value = args[0];
+  el("axis").value = "x";
+  el("calculus-fields").hidden = !calculus.includes(op);
+  el("lower-field").hidden = el("upper-field").hidden = op !== "definite";
+  el("lower").value = "0";
+  el("upper").value = "2";
+  el("lemma-field").hidden = op !== "lemma";
+  if (op === "lemma") chooseLemma();
   right.value = args[1] ?? "";
   given.value = op === "division" ? "real" : (args[2] ?? "real");
   el("division-fields").hidden = op !== "division";
@@ -69,14 +105,31 @@ function select(op, args = examples[op]) {
   right.required = !el("rhs").hidden;
   el("hyp").hidden = !["prove", "ge", "simplify"].includes(op);
   el("records").hidden = !isProof();
-  const mat = ["det", "rank", "inverse", "rref", "charpoly"].includes(op);
+  const mat = [
+    "det",
+    "rank",
+    "inverse",
+    "rref",
+    "charpoly",
+    "lu",
+    "eigenvectors",
+    "diagonalize",
+  ].includes(op);
   left.rows = mat ? 3 : 1;
   el("lhs-label").textContent = mat
     ? "行列（列はカンマ、行は改行で区切る）"
     : ({
         sum: "各項 f(n)",
-        derivative: "元の多項式 f(x)",
-        primitive: "被積分関数 f(x)",
+        derivative: "元の多項式",
+        definite: "被積分関数（多項式）",
+        system: "1つ目の式（= 0）",
+        solve: "左辺（= 0）",
+        latex: "LaTeX 数式（$ は不要）",
+        plot: "関数 y = f(x)",
+        lemma: "書き換える式",
+        gcd: "1つ目の多項式",
+        lcm: "1つ目の多項式",
+        primitive: "被積分関数（多項式）",
         divrem: "割られる多項式 f(x)",
         division: "割られる多項式 f(x)",
       }[op] ?? (isProof() ? "左辺" : "数式"));
@@ -85,7 +138,12 @@ function select(op, args = examples[op]) {
       sum: "和の候補 F(n)",
       division: "割る多項式 d(x)",
       divrem: "割る多項式 d(x)",
-      derivative: "導関数の候補",
+      derivative: "偏導関数の候補",
+      definite: "定積分の値の候補",
+      plot: "x の範囲（下限, 上限）",
+      system: "2つ目の式（= 0）",
+      gcd: "2つ目の多項式",
+      lcm: "2つ目の多項式",
       primitive: "原始関数の候補（積分定数は任意）",
       ge: "右辺（左辺 ≧ 右辺）",
       series: "次数（0〜64）",
@@ -99,6 +157,22 @@ function run(data = "") {
   el("custom").hidden = given.value !== "custom";
   const h = parameter();
   const inputs = [op, left.value, right.value, h];
+  let request = [...inputs, data];
+  if (op === "lemma") {
+    const item = lemmas.get(el("book").value);
+    if (!item) {
+      output.textContent =
+        "先に「等式の証明」で実数全体の恒等式を証明し、補題に登録してください。";
+      return;
+    }
+    request = [
+      op,
+      left.value,
+      item.inputs[1],
+      item.inputs[2],
+      JSON.stringify(item.proof),
+    ];
+  }
   el("stop").hidden = false;
   output.textContent = "計算中…";
   const current = new Worker("./worker.js", { type: "module" });
@@ -106,7 +180,10 @@ function run(data = "") {
   function finish(text) {
     if (current !== worker) return;
     reset();
-    const [message, record] = text.split("\n@@proof@@\n");
+    const [body, record] = text.split("\n@@proof@@\n");
+    const [content, formula] = body.split("\n@@math@@\n");
+    const [message, values] = content.split("\n@@plot@@\n");
+    if (values) drawGraph(JSON.parse(values), inputs[2]);
     if (record) {
       certificate = JSON.stringify(
         { format: "sushiki/2", inputs, proof: JSON.parse(record) },
@@ -114,13 +191,28 @@ function run(data = "") {
         2,
       );
       save.disabled = false;
+      el("register").hidden = !(
+        op === "prove" &&
+        h === "real" &&
+        message.startsWith("証明成立")
+      );
+      showSteps(JSON.parse(record).steps, formula);
     }
     const lines = message.split("\n");
     const canRender =
       lines.length === 2 &&
       lines[0] !== "エラー" &&
       !isProof() &&
-      !["sign", "isolate", "solve", "divrem"].includes(op);
+      ![
+        "sign",
+        "isolate",
+        "solve",
+        "divrem",
+        "system",
+        "eigenvectors",
+        "lu",
+        "diagonalize",
+      ].includes(op);
     if (canRender && window.katex && lines[1].length < 12000) {
       katex.render(lines[1], math, {
         throwOnError: false,
@@ -128,7 +220,11 @@ function run(data = "") {
         trust: false,
       });
     }
-    output.textContent = canRender ? lines[0] : message;
+    output.textContent = record
+      ? lines.slice(0, 2).join(" · ")
+      : canRender
+        ? lines[0]
+        : message;
   }
   current.onmessage = (e) => finish(e.data);
   current.onerror = () =>
@@ -140,7 +236,7 @@ function run(data = "") {
       ),
     15000,
   );
-  current.postMessage([...inputs, data]);
+  current.postMessage(request);
 }
 el("stop").onclick = () => {
   reset();
@@ -156,6 +252,29 @@ form.oninput = () => {
 };
 mode.onchange = () => select(mode.value);
 given.onchange = () => run();
+el("axis").onchange = () => run();
+function chooseLemma() {
+  const item = lemmas.get(el("book").value);
+  el("lemma-info").textContent = item
+    ? item.inputs[1] + " → " + item.inputs[2]
+    : "";
+  left.value = item ? "(" + item.inputs[1] + ") + 1" : "";
+}
+el("book").onchange = () => {
+  chooseLemma();
+  run();
+};
+el("remember").onclick = () => {
+  const name = el("lemma-name").value.trim();
+  if (!certificate || !name || lemmas.has(name)) {
+    output.textContent = "未使用の補題名を指定してください。";
+    return;
+  }
+  lemmas.set(name, JSON.parse(certificate));
+  el("book").add(new Option(name, name, true, true));
+  el("lemma-name").value = "恒等式" + (lemmas.size + 1);
+  select("lemma");
+};
 save.onclick = () => {
   if (!certificate) return;
   const a = document.createElement("a");
@@ -212,3 +331,106 @@ document.querySelectorAll("[data-tex]").forEach((node) => {
     });
 });
 select("expand");
+
+function showSteps(steps, formula) {
+  const list = el("steps");
+  list.hidden = false;
+  function typeset(target, tex) {
+    if (!tex || !window.katex || tex.length > 12000) return;
+    katex.render(tex, target, {
+      displayMode: true,
+      throwOnError: false,
+      trust: false,
+    });
+  }
+  typeset(math, formula);
+  for (const step of steps) {
+    const li = document.createElement("li");
+    let tex;
+    if (step.startsWith("b[n+1]"))
+      tex = "b_{n+1}=\\frac{a_n}{n+1},\\quad b_0\\in\\mathbb{R}";
+    if (step.startsWith("b[n]")) tex = "b_n=(n+1)a_{n+1}";
+    if (step.endsWith("(hi^(n+1)-lo^(n+1))/(n+1)"))
+      tex = "\\int_a^b t^n\\,dt=\\frac{b^{n+1}-a^{n+1}}{n+1}";
+    if (step === "f = d*q + r") tex = "f=dq+r";
+    if (step === "deg(r) < deg(d)") tex = "\\deg r < \\deg d";
+    if (step === "deg(r) >= deg(d)") tex = "\\deg r \\ge \\deg d";
+    if (tex && window.katex) typeset(li, tex);
+    else
+      li.textContent = step
+        .replace(/^difference = /, "差 = ")
+        .replace(/^integral = /, "積分値 = ")
+        .replace(/^partial = /, "偏導関数 = ")
+        .replace(/^matched coefficients: (\d+)$/, "係数 $1 個が一致")
+        .replace(/^exact interpolation: (\d+)$/, "厳密な補間に使用した点数　$1")
+        .replace(", expected ", "　正しい係数は ");
+    list.append(li);
+  }
+}
+
+// Use only numeric samples returned by the Shiki worker. Break the curve
+// at undefined samples and large jumps, and keep very large poles off scale.
+function drawGraph(samples, range) {
+  const graph = el("graph");
+  graph.hidden = false;
+  const [lo, hi] = range.split(",").map(Number);
+  const values = samples.map((s) => (s === "" ? NaN : Number(s)));
+  const sorted = values.filter(Number.isFinite).sort((a, b) => a - b);
+  const low = sorted[Math.floor(sorted.length * 0.02)];
+  const high = sorted[Math.floor(sorted.length * 0.98)];
+  const pad = Math.max((high - low) * 0.15, Math.abs(low) * 0.001, 0.001);
+  const min = low - pad,
+    max = high + pad;
+  if (!Number.isFinite(max - min) || !(max > min) || !(lo < hi)) {
+    graph.textContent = "表示範囲を調整してください。";
+    return;
+  }
+  const canvas = document.createElement("canvas");
+  canvas.width = 1200;
+  canvas.height = 700;
+  canvas.setAttribute("role", "img");
+  canvas.setAttribute("aria-label", left.value + " のグラフ");
+  const ctx = canvas.getContext("2d");
+  ctx.scale(2, 2);
+  const X = (x) => 80 + (472 * (x - lo)) / (hi - lo);
+  const Y = (y) => 302 - (278 * (y - min)) / (max - min);
+  ctx.fillStyle = "#fffef9";
+  ctx.fillRect(0, 0, 600, 350);
+  ctx.font = graph.clientWidth < 420 ? "24px monospace" : "18px monospace";
+  ctx.fillStyle = "#385749";
+  function line(x, y, a, b, color) {
+    ctx.strokeStyle = color;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(a, b);
+    ctx.stroke();
+  }
+  const label = (n, span) =>
+    Math.abs(n) < 1e-12 * span ? "0" : String(Number(n.toPrecision(4)));
+  for (let i = 0; i <= 4; i++) {
+    const x = lo + ((hi - lo) * i) / 4,
+      y = min + ((max - min) * i) / 4;
+    line(X(x), 24, X(x), 302, "#d5e1d8");
+    line(80, Y(y), 552, Y(y), "#d5e1d8");
+    ctx.textAlign = "center";
+    ctx.fillText(label(x, hi - lo), X(x), 330, 92);
+    ctx.textAlign = "right";
+    ctx.fillText(label(y, max - min), 69, Y(y) + 6, 64);
+  }
+  if (lo <= 0 && hi >= 0) line(X(0), 24, X(0), 302, "#637b70");
+  if (min <= 0 && max >= 0) line(80, Y(0), 552, Y(0), "#637b70");
+  ctx.beginPath();
+  ctx.rect(80, 24, 472, 278);
+  ctx.clip();
+  ctx.lineWidth = 3.5;
+  for (let i = 1; i < values.length; i++) {
+    const a = Y(values[i - 1]),
+      b = Y(values[i]);
+    if (Math.abs(b - a) < 175)
+      line(80 + (472 * (i - 1)) / 400, a, 80 + (472 * i) / 400, b, "#ac4226");
+  }
+  const note = document.createElement("small");
+  note.textContent =
+    "401 点の近似表示です。未定義の点や急な変化では線を切り、外れ値を省く場合があります。";
+  graph.append(canvas, note);
+}

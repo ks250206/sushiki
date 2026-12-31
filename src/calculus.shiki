@@ -35,6 +35,54 @@ fn derivative(e: Expr, x: String) -> Result[Expr, String] {
 }
 pub fn diff(e: Expr, x: String) -> Result[Expr, String] { Ok(simplify(derivative(e, x)?)) }
 
+// Find a constant factor p = c*u' over the rationals.
+fn ratio_to_derivative(p: Expr, u: Expr, x: String) -> Result[Expr, String] {
+  let a = coefficients(p, x)?
+  let d = coefficients(diff(u, x)?, x)?
+  if a.len() != d.len() || d == [q(0)] {
+    return Err("no substitution")
+  }
+  let k = a[a.len() - 1].div(d[d.len() - 1])?
+  for i in 0..<a.len() {
+    if d[i].mul(k)? != a[i] {
+      return Err("nonconstant ratio")
+    }
+  }
+  Ok(Expr.Num(k))
+}
+fn composed(p: Expr, f: String, u: Expr, x: String) -> Result[Expr, String] {
+  if !["sin", "cos", "exp"].contains(f) {
+    return Err("unsupported composition")
+  }
+  let c = coefficients(u, x)?
+  if let Ok(k) = ratio_to_derivative(p, u, x) {
+    let value = match f { "sin" => neg(cos(u)), "cos" => sin(u), _ => exp(u) }
+    return Ok(mul(k, value))
+  }
+  if c.len() != 2 {
+    return Err("expected substitution or affine argument")
+  }
+  if f == "exp" {
+    return parts(p, u, x)
+  }
+  // Repeated integration by parts. The polynomial degree drops each step.
+  let a = coefficients(p, x)?
+  if a.len() > 65 {
+    return Err("trigonometric parts degree budget")
+  }
+  let mut term = p
+  let mut sine = f == "sin"
+  let mut out = int(0)
+  for i in 0..<a.len() {
+    let scale = Expr.Num(if sine { -c[1] } else { c[1] })
+    let coeff = simplify(div(term, scale))
+    out = add(out, mul(coeff, if sine { cos(u) } else { sin(u) }))
+    term = neg(diff(coeff, x)?)
+    sine = !sine
+  }
+  Ok(out)
+}
+
 fn primitive(e: Expr, x: String) -> Result[Expr, String] {
   let v = symbol(x)
   if !depends(e, x) {
@@ -52,8 +100,13 @@ fn primitive(e: Expr, x: String) -> Result[Expr, String] {
       }
       Ok(mul(div(a, Expr.Num(d[1])), call("ln", call("abs", b))))
     },
-    Expr.Mul(a, Expr.Call("exp", b)) => parts(a, b, x),
-    Expr.Mul(Expr.Call("exp", b), a) => parts(a, b, x),
+    Expr.Div(a, b) => {
+      let _ = coefficients(b, x)?
+      let k = ratio_to_derivative(a, b, x)?
+      Ok(mul(k, call("ln", call("abs", b))))
+    },
+    Expr.Mul(a, Expr.Call(f, b)) => composed(a, f, b, x),
+    Expr.Mul(Expr.Call(f, b), a) => composed(a, f, b, x),
     Expr.Var(_) => Ok(div(pow(v, 2), int(2))),
     Expr.Pow(a, n) if a == v && n >= -64 && n < 4096 => {
       if n == -1 {
@@ -157,6 +210,15 @@ fn infinity(s: Rational, odd: Bool, left: Bool) -> Limit {
   if (s > q(0)) != (left && odd) { PlusInfinity } else { MinusInfinity }
 }
 pub fn limit_infinity(e: Expr, x: String, negative: Bool) -> Result[Limit, String] {
+  if let Expr.Call("exp", u) = e {
+    let c = coefficients(u, x)?
+    if c.len() == 1 {
+      return Ok(Finite(exp(Expr.Num(c[0]))))
+    }
+    return Ok(match infinity(c[c.len() - 1], (c.len() - 1) % 2 == 1, negative) {
+      PlusInfinity => PlusInfinity, _ => Finite(int(0)),
+    })
+  }
   let (a, b) = poly.fraction(e)
   let p = coefficients(a, x)?
   let d = coefficients(b, x)?
@@ -175,6 +237,14 @@ pub fn limit_infinity(e: Expr, x: String, negative: Bool) -> Result[Limit, Strin
 pub fn limit_side(e: Expr, x: String, point: Int, left: Bool) -> Result[Limit, String] {
   if total(e) {
     return Ok(Finite(simplify(subs(e, x, int(point)))))
+  }
+  if let Expr.Div(Expr.Call("abs", u), v) = e {
+    if u == v {
+      let c = coefficients(u, x)?
+      if c.len() == 2 && poly.evaluate(c, q(point)) == q(0) {
+        return Ok(Finite(if (c[1] > q(0)) == left { int(-1) } else { int(1) }))
+      }
+    }
   }
   let (a, b) = poly.fraction(e)
   if let Ok(value) = series.jet(e, x, point, 0) {
@@ -197,7 +267,7 @@ pub fn limit_side(e: Expr, x: String, point: Int, left: Bool) -> Result[Limit, S
 }
 pub fn limit(e: Expr, x: String, point: Int) -> Result[Expr, String] {
   match limit_side(e, x, point, false)? {
-    Finite(y) => Ok(y),
+    Finite(y) => if limit_side(e, x, point, true)? == Finite(y) { Ok(y) } else { Err("different one-sided limits") },
     _ => Err("pole"),
   }
 }

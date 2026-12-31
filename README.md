@@ -44,36 +44,42 @@ fn main() effects { Console } {
 既存の Shiki プロジェクトに追加する場合は次を実行してください。
 
 ```sh
-shiki add sushiki --git https://github.com/ks250206/sushiki.git --tag v0.3.0
+shiki add sushiki --git https://github.com/ks250206/sushiki.git --tag v0.4.0
 shiki lock
 ```
 
-## v0.3.0 の主な機能
+## v0.4.0 の主な機能
 
 | 分野 | 対応内容 |
 | --- | --- |
-| 数式 | 整数・有理数・有限小数、四則演算子、同時代入、F64 評価、LaTeX 表示 |
-| 代数 | 疎な多変数多項式、商と余り、元の分母を保つ約分、単純極の部分分数分解、有理根・二次因子の分解 |
-| 求解 | 方程式の実数解、Sturm 列による実根の分離と重複度、符号表、二分法 |
-| 解析 | 高階・偏微分、基本的な積分と区間の特異点検査、左右極限、無限遠、64 次までの有理数係数の局所級数、定数係数の一次 ODE、収束条件付き片側ラプラス変換 |
-| 線形代数 | 行列式、逆行列、連立方程式、階数、簡約行階段形、特性多項式、実固有値、勾配・発散・回転 |
-| 証明 | 複数の仮定、条件付き恒等式、平方完成・符号表、有限和の帰納法、望遠和、厳密な反例、JSON 証明記録の再検査 |
+| 数式 | 整数・有理数・有限小数、四則演算子、同時代入、F64 評価、LaTeX の一部の入力と出力、Playground のグラフ表示 |
+| 代数 | 疎な多変数多項式、商と余り、最大公約数・最小公倍数、重複因子の分解、元の分母を保つ約分、単純極の部分分数分解、有理根・二次因子の分解 |
+| 求解 | 方程式の実数解、2変数の非線形連立方程式、Sturm 列による実根の分離と重複度、符号表、二分法 |
+| 解析 | 高階・偏微分、置換積分・部分積分と区間の特異点検査、左右極限、無限遠、64 次までの有理数係数の局所級数、定数係数の一次 ODE、収束条件付き片側ラプラス変換 |
+| 線形代数 | 行列式、逆行列、連立方程式、階数、簡約行階段形、特性多項式、実固有値、固有ベクトル、対角化、LU 分解、勾配・発散・回転 |
+| 証明 | 多項式の偏微分・原始関数・定積分、補題の登録と再利用、複数の仮定、条件付き恒等式、平方完成・符号表、有限和の帰納法、望遠和、厳密な反例、JSON 証明記録の再検査 |
 
-### v0.3 で多項式の答えを検査する
+### 変数を選んで積分を検査する
 
-[導関数・原始関数・商と余りの検査](https://ks250206.github.io/sushiki/#polynomial-proofs)を追加しました。対象は有理数係数の一変数多項式です。導関数と原始関数は各次数の係数を比較します。除算は等式と余りの次数を検査します。
+[多変数の証明ガイド](https://ks250206.github.io/sushiki/#multivariate)では、x で積分するときに y を定数として扱う例を紹介しています。原始関数に y³ を足しても、x で偏微分すれば消えるので正解です。
 
-```shiki
-let f = s.parse("x^3+2").unwrap()
-let d = s.symbol("x") - 1
-let (u, r) = s.div_rem(f, d, "x").unwrap()
-assert s.prove_division(f, d, u, r, "x").verdict == s.Verdict.Proved
-let df = s.diff(f, "x").unwrap()
-assert s.prove_derivative(f, df, "x").verdict == s.Verdict.Proved
-assert s.prove_primitive(df, f + 7, "x").verdict == s.Verdict.Proved
-```
+~~~shiki
+let f = s.parse("x*y+1").unwrap()
+let h = s.parse("x^2*y/2+x+y^3").unwrap()
+assert s.prove_derivative(h,f,"x").verdict == s.Verdict.Proved
+assert s.prove_primitive(f,h,"x").verdict == s.Verdict.Proved
+let value = s.parse("2*y+2").unwrap()
+assert s.prove_definite(f,"x",0,2,value).verdict == s.Verdict.Proved
+~~~
 
-v0.2 の証明記録の形式を維持しています。`Goal` に省略可能な `divisor` と `remainder` が加わりました。除算の命題は `division_goal` で作れます。
+微積分の証明は有理数係数の多項式が対象です。定積分は各単項式を有理数の上下端で評価し、候補との差を検査します。v0.2 以降の証明記録の形式を維持し、Goal に省略可能な interval を追加しています。
+
+### v0.4 で扱える範囲
+
+- 非線形連立方程式は2式・2変数、各式の全次数16以下で、代入や加減によって解を列挙できる場合に対応します。
+- LU 分解は有理数の正方行列、固有ベクトルと対角化は固有値をすべて有理数で求められる場合が対象です。
+- [補題](https://ks250206.github.io/sushiki/#lemmas)は登録時と使用時に再検査します。仮定が同じ場合に一致する部分式を書き換えます。
+- [Playground](https://ks250206.github.io/sushiki/#play) の「定積分の証明」「グラフ」「LaTeX」から新機能を試せます。
 
 ### 約分しても元の定義域を維持する
 
@@ -102,9 +108,9 @@ python3 scripts/targets.py
 python3 -m http.server 4131 --directory docs
 ```
 
-- 単体テスト、[akashi](https://github.com/ks250206/akashi) の 1,000 試行、SymPy との 336 件の比較、ガイドのコード例、JavaScript 版のベンチマークを実行します。
+- 単体テスト、[akashi](https://github.com/ks250206/akashi) の 1,000 試行、SymPy との 528 件の比較、ガイドのコード例、JavaScript 版のベンチマークを実行します。
 - インタープリター、JavaScript、Native、Wasm で利用例を実行し、証明の保存と再検査を含む出力を照合します。
-- Shiki の形式検証は8関数を対象にしています。次数加算・参照先・商の次数の3関数は checked、格子点と有界整数による係数計算の5関数は Z3 を信頼する設定です。範囲外の有理数演算と検査器全体は形式検証の対象外です。
+- Shiki の形式検証は9関数を対象にしています。次数加算・参照先・商の次数・偏微分の指数の4関数は checked、格子点と有界整数による係数計算の5関数は Z3 を信頼する設定です。範囲外の有理数演算と検査器全体は形式検証の対象外です。
 
 ## ライセンス
 

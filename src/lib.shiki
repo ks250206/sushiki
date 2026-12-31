@@ -2,13 +2,13 @@ pub import series.{Series, series}
 import expr
 pub import context.{Given, validate, refine}
 pub import roots.{SolutionSet, solve_set, Root, Isolation, SignChart, isolate, sign_chart}
-pub import matrix.{rref, rank, charpoly, det, inverse, matmul, linear_solve, eigenvalues}
+pub import matrix.{LU, lu, Eigenspace, eigenvectors, Diagonalization, diagonalize, rref, rank, charpoly, det, inverse, matmul, linear_solve, eigenvalues}
 pub import calculus.{Transform, laplace_with_domain, Limit, limit_side, limit_infinity, diff_n, definite_q, diff, integrate, definite, taylor, limit, ode_linear, laplace, gradient, divergence, curl, bisect}
 pub import evidence.{Goal, Proof, Verdict, Status, verify, save_proof, load_proof}
-pub import proof.{prove_derivative, prove_primitive, prove_division, division_goal, telescope, prove, prove_sum_from, prove_equal, prove_under, prove_ge, prove_sum, check, check_chain}
+pub import proof.{Lemma, register_lemma, rewrite_lemma, integral_goal, prove_definite, prove_derivative, prove_primitive, prove_division, division_goal, telescope, prove, prove_sum_from, prove_equal, prove_under, prove_ge, prove_sum, check, check_chain}
 pub import expr.{Expr, int, symbol, add, sub, mul, div, pow, neg, call, sin, cos, sqrt, exp, subs, substitute, evalf}
-pub import syntax.{parse, parse_with, Limits, show, latex}
-pub import poly.{div_rem, expand, simplify, together, solve, factor, apart, cancel, Reduction}
+pub import syntax.{parse_latex, parse, parse_with, Limits, show, latex}
+pub import poly.{poly_gcd, poly_lcm, solve_system, div_rem, expand, simplify, together, solve, factor, apart, cancel, Reduction}
 @test fn smoke() {
   let e = parse("x^2 + 1/3").unwrap()
   assert show(e) == "x^2 + 1/3"
@@ -289,7 +289,7 @@ fn read(t: String) -> Expr { parse(t).unwrap() }
   assert prove_derivative(f, d, "x").verdict == Verdict.Proved
   assert prove_primitive(d, f, "x").verdict == Verdict.Proved
   assert prove_derivative(read("sin(x)"), read("cos(x)"), "x").verdict == Verdict.Unknown
-  assert prove_primitive(read("x*y"), int(0), "x").verdict == Verdict.Unknown
+  assert prove_primitive(read("x*y"), int(0), "x").verdict == Verdict.Disproved
   assert prove_derivative(read("x/x"), int(0), "x").verdict == Verdict.Unknown
   let g = Goal { kind: "primitive", lhs: int(1), rhs: int(0), variable: "x", given: Given.Nonnegative("x"), .. }
   assert prove(g, 10).unwrap().verdict == Verdict.Unknown
@@ -343,4 +343,94 @@ fn read(t: String) -> Expr { parse(t).unwrap() }
   let json = "{\"conditions\":[],\"names\":[],\"points\":[],\"refs\":[-1,0],\"rule\":\"poly\",\"steps\":[\"(x + y)^2 = x^2 + 2*x*y + y^2\",\"exact interpolation: 9\"],\"target\":\"2:eq1:n1:1^1:2+V1:xV1:y++^1:2V1:x**N1:2V1:xV1:y^1:2V1:y\",\"values\":[],\"verdict\":{\"Proved\":[]},\"version\":2}"
   let g = Goal { kind: "eq", lhs: read("(x+y)^2"), rhs: read("x^2+2*x*y+y^2"), .. }
   assert verify(g, load_proof(json).unwrap()) == Status.Valid
+}
+
+@test fn multivariate_certificates() {
+  let f = read("x^2*y^3+z*y")
+  let d = read("3*x^2*y^2+z")
+  let g = Goal { kind: "derivative", lhs: f, rhs: d, variable: "y", .. }
+  let p = prove_derivative(f, d, "y")
+  assert p.verdict == Verdict.Proved
+  assert verify(g, load_proof(save_proof(p).unwrap()).unwrap()) == Status.Valid
+  assert verify(Goal { variable: "x", ..g }, p) == Status.Invalid
+  assert prove_primitive(d, f + read("x*z"), "y").verdict == Verdict.Proved
+  assert prove_primitive(d, f + read("x*y"), "y").verdict == Verdict.Disproved
+  assert prove_derivative(read("x*y/y"), int(1), "x").verdict == Verdict.Unknown
+  assert prove_derivative(read("x^2*y"), read("2*x"), "x").verdict == Verdict.Disproved
+}
+@test fn definite_certificates() {
+  let f = read("x*y+1")
+  let v = read("2*y+2")
+  let p = prove_definite(f, "x", 0, 2, v)
+  assert p.verdict == Verdict.Proved
+  let g = integral_goal(f, "x", expr.q(0), expr.q(2), v)
+  assert verify(g, load_proof(save_proof(p).unwrap()).unwrap()) == Status.Valid
+  assert verify(Goal { interval: Some((expr.q(2), expr.q(0))), ..g }, p) == Status.Invalid
+  assert prove_definite(f, "x", 2, 0, v).verdict == Verdict.Disproved
+  assert prove_definite(f, "x", 1, 1, int(0)).verdict == Verdict.Proved
+  assert prove_definite(read("1/x"), "x", -1, 1, int(0)).verdict == Verdict.Unknown
+  let r = integral_goal(read("x"), "x", expr.q(1) / expr.q(2), expr.q(0), read("-1/8"))
+  assert prove(r, 0).unwrap().verdict == Verdict.Proved
+}
+@test fn lemma_reuse() {
+  let g = Goal { kind: "eq", lhs: read("sqrt(x^2)"), rhs: symbol("x"), given: Given.Nonnegative("x"), .. }
+  let p = prove(g, 0).unwrap()
+  let book = register_lemma([], "root", g, p).unwrap()
+  assert register_lemma(book, "root", g, p).is_err()
+  assert register_lemma([], "bad", g, Proof { steps: [], ..p }).is_err()
+  assert rewrite_lemma(book, "root", g.lhs, Given.Real, false).is_err()
+  assert rewrite_lemma(book, "root", read("sqrt(x^2)+1"), g.given, false).unwrap() == read("x+1")
+  assert rewrite_lemma(book, "root", g.rhs, g.given, true).unwrap() == g.lhs
+}
+@test fn matrix_decompositions() {
+  let a = [[int(1), int(1), int(2)], [int(2), int(2), int(5)], [int(3), int(4), int(6)]]
+  let m = lu(a).unwrap()
+  assert matmul(m.permutation, a).unwrap() == matmul(m.lower, m.upper).unwrap()
+  let b = [[int(2), int(1)], [int(1), int(2)]]
+  let d = diagonalize(b).unwrap()
+  assert matmul(b, d.vectors).unwrap() == matmul(d.vectors, d.diagonal).unwrap()
+  assert rank(d.vectors).unwrap() == 2
+  let jordan = [[int(2), int(1)], [int(0), int(2)]]
+  assert diagonalize(jordan).is_err()
+  assert eigenvectors(jordan).unwrap()[0].multiplicity == 2
+  assert diagonalize([[int(1), int(0)], [int(0), int(1)]]).is_ok()
+  assert eigenvectors([[int(1), int(1)], [int(1), int(0)]]).is_err()
+  assert lu([[int(1), int(2)]]).is_err()
+}
+
+@test fn algebra04() {
+  let a = read("(x-1)^2*(x+1)")
+  let b = read("2*(x-1)*(x+2)")
+  assert poly_gcd(a, b, "x").unwrap() == read("x-1")
+  assert poly_lcm(a, b, "x").unwrap() == expand(read("(x-1)^2*(x+1)*(x+2)")).unwrap()
+  assert poly_gcd(int(0), int(0), "x").unwrap() == int(0)
+  assert poly_lcm(a, int(0), "x").unwrap() == int(0)
+  let f = read("3*(x^2+x+1)^3*(x-1)^2")
+  let parts = factor(expand(f).unwrap(), "x").unwrap()
+  assert show(parts).contains("^3")
+  assert expand(parts).unwrap() == expand(f).unwrap()
+  let pairs = solve_system(read("x^2+y^2-5"), read("x+y-3"), "x", "y").unwrap()
+  assert pairs.len() == 2 && pairs.contains((int(1), int(2))) && pairs.contains((int(2), int(1)))
+  assert solve_system(read("x^2+y^2-5"), read("x^2-y^2-3"), "x", "y").unwrap().len() == 4
+  assert solve_system(read("x-y"), read("2*x-2*y"), "x", "y").is_err()
+  assert solve_system(read("x^2+y^2+1"), read("x-y"), "x", "y").unwrap().is_empty()
+}
+
+@test fn analysis04() {
+  assert integrate(read("2*x*cos(x^2+1)"), "x").unwrap() == read("sin(x^2+1)")
+  assert integrate(read("x*exp(x^2)"), "x").unwrap() == read("1/2*exp(x^2)")
+  assert integrate(read("2*x/(x^2+1)"), "x").unwrap() == read("ln(abs(x^2+1))")
+  assert integrate(read("x*sin(x)"), "x").unwrap() == read("-x*cos(x)+sin(x)")
+  assert integrate(read("x*cos(x^3)"), "x").is_err()
+  assert limit(read("(sqrt(1+x)-1)/x"), "x", 0).unwrap() == read("1/2")
+  assert limit_side(read("abs(x)/x"), "x", 0, true).unwrap() == Limit.Finite(int(-1))
+  assert limit(read("abs(x)/x"), "x", 0).is_err()
+  assert limit_infinity(read("exp(-x^2)"), "x", true).unwrap() == Limit.Finite(int(0))
+}
+@test fn latex_input() {
+  assert parse_latex("\\frac{3x^{2}y}{2} + \\sqrt{4}").unwrap() == read("3*x^2*y/2+2")
+  assert parse_latex("\\sin\\left(x\\right)\\cdot x^{-2}").unwrap() == read("sin(x)*x^-2")
+  assert parse_latex("\\frac{x}").is_err()
+  assert parse_latex("\\unknown{x}").is_err()
+  assert parse_latex("\\frac{1}{0}").is_err()
 }

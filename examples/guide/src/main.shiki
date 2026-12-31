@@ -30,4 +30,23 @@ fn main() effects { Console } {
   let df = s.diff(f, "x").unwrap()
   assert s.prove_derivative(f, df, "x").verdict == s.Verdict.Proved
   assert s.prove_primitive(df, f + 5, "x").verdict == s.Verdict.Proved
+
+  let h = s.parse_latex("\\frac{x^{2}y}{2}").unwrap()
+  let dh = s.parse("x*y").unwrap()
+  assert s.prove_derivative(h, dh, "x").verdict == s.Verdict.Proved
+  assert s.prove_primitive(dh, h + s.symbol("y"), "x").verdict == s.Verdict.Proved
+  let area = s.definite(dh, "x", 0, 2).unwrap()
+  let certificate = s.prove_definite(dh, "x", 0, 2, area)
+  assert certificate.verdict == s.Verdict.Proved
+  println(s.show(area))
+  let eq = s.Goal { kind: "eq", lhs: a, rhs: b, .. }
+  let book = s.register_lemma([], "cube", eq, p).unwrap()
+  assert s.rewrite_lemma(book, "cube", a + 1, s.Given.Real, false).unwrap() == b + 1
+  let m = [[s.int(0), s.int(2)], [s.int(2), s.int(0)]]
+  let fac = s.lu(m).unwrap()
+  assert s.matmul(fac.permutation, m).unwrap() == s.matmul(fac.lower, fac.upper).unwrap()
+  let diag = s.diagonalize(m).unwrap()
+  assert s.matmul(m, diag.vectors).unwrap() == s.matmul(diag.vectors, diag.diagonal).unwrap()
+  let pairs = s.solve_system(s.parse("x^2+y^2-5").unwrap(), s.parse("x+y-3").unwrap(), "x", "y").unwrap()
+  assert pairs.len() == 2
 }

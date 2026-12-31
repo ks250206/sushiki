@@ -23,6 +23,7 @@ pub struct Goal {
   pub start: Int = 1,
   pub divisor: Option[Expr] = None,
   pub remainder: Option[Expr] = None,
+  pub interval: Option[(Rational, Rational)] = None,
 }
 pub struct Proof {
   pub verdict: Verdict,
@@ -51,6 +52,9 @@ fn tree(e: Expr) -> String {
 fn endpoint(t: Option[Rational]) -> String { match t { Some(v) => v.format(), None => "*" } }
 pub fn target(g: Goal) -> String {
   let mut key = field(g.kind) + field(g.variable) + field(g.start.to_string()) + tree(g.lhs) + tree(g.rhs)
+  if let Some((lo, hi)) = g.interval {
+    key += field(lo.format()) + field(hi.format())
+  }
   if g.kind == "division" {
     for part in [g.divisor, g.remainder] {
       key += match part { Some(e) => tree(e), None => "?" }
@@ -240,9 +244,78 @@ fn coefficient(a: Array[Rational], n: Int) -> Rational {
   if n >= a.len() { q(0) } else { a[n] }
 }
 
+// Differentiate the sparse monomials directly, without using the expression
+// derivative. Polynomial parameters are constant in the selected variable.
+fn partial(e: Expr, x: String) -> Result[Expr, String] {
+  let mut terms: Array[poly.Term] = []
+  for t in poly.poly(e)? {
+    let mut n = 0
+    let mut powers: Array[(String, Int)] = []
+    for (y, k) in t.powers {
+      if y == x {
+        n = k
+        let m = linear_bounds.partial_degree(t.degree, k)
+        if m > 0 { powers = powers.push((x, m)) }
+      } else { powers = powers.push((y, k)) }
+    }
+    if n > 0 {
+      terms = terms.push(poly.Term { powers, degree: t.degree - 1, c: coeff_math.scale(t.c, n, false)? })
+    }
+  }
+  Ok(poly.rebuild(terms))
+}
+
+fn compare_result(g: Goal, actual: Expr, candidate: Expr, lines: Array[String]) -> Result[Proof, String] {
+  let delta = poly.expand(Expr.Sum(actual, Expr.Mul(int(-1), candidate)))?
+  let steps = lines.push("difference = " + show(delta))
+  if delta != int(0) {
+    return Ok(rejected(g, g.kind, steps))
+  }
+  Ok(record(g, g.kind, steps, []))
+}
+
+fn rational_power(base: Rational, n: Int) -> Result[Rational, String] {
+  let mut x = base
+  let mut k = n
+  let mut v = q(1)
+  while k > 0 {
+    if k % 2 == 1 { v = v.mul(x)? }
+    k = k / 2
+    if k > 0 { x = x.mul(x)? }
+  }
+  Ok(v)
+}
+
+// Integrate each monomial by its exact moment on the oriented interval.
+fn interval_rule(g: Goal) -> Result[Proof, String] {
+  let (lo, hi) = g.interval.ok_or("missing endpoints")?
+  let mut terms: Array[poly.Term] = []
+  for t in poly.poly(g.lhs)? {
+    let mut n = 0
+    let mut powers: Array[(String, Int)] = []
+    for (y, k) in t.powers {
+      if y == g.variable { n = k } else { powers = powers.push((y, k)) }
+    }
+    let span = rational_power(hi, n + 1)?.sub(rational_power(lo, n + 1)?)?
+    let c = t.c.div(q(n + 1))?.mul(span)?
+    terms = terms.push(poly.Term { powers, degree: t.degree - n, c })
+  }
+  let value = poly.expand(poly.rebuild(terms))?
+  compare_result(g, value, g.rhs, ["[" + lo.format() + ", " + hi.format() + "]  (hi^(n+1)-lo^(n+1))/(n+1)", "integral = " + show(value)])
+}
+
 // Replay the coefficient equations in Q[x] without diff or integrate.
 // For a primitive, skip the unconstrained constant of integration.
 fn calculus_rule(g: Goal, rule: String) -> Result[Proof, String] {
+  for name in variables(g.lhs).concat(variables(g.rhs)) {
+    if name != g.variable {
+      let primitive = rule == "primitive"
+      let source = if primitive { g.rhs } else { g.lhs }
+      let expected = if primitive { g.lhs } else { g.rhs }
+      let d = partial(source, g.variable)?
+      return compare_result(g, d, expected, ["d/d" + g.variable + " (" + show(source) + ")", "partial = " + show(d)])
+    }
+  }
   let a = poly.coefficients(g.lhs, g.variable)?
   let b = poly.coefficients(g.rhs, g.variable)?
   let primitive = rule == "primitive"
@@ -288,12 +361,18 @@ fn division_rule(g: Goal) -> Result[Proof, String] {
   Ok(record(g, "division", lines.push("f = d*q + r"), []))
 }
 pub fn apply_rule(g: Goal, rule: String, points: Array[String]) -> Result[Proof, String] {
+  if g.kind != "definite" && g.interval != None {
+    return Err("unexpected interval")
+  }
   if g.kind != "division" && (g.divisor != None || g.remainder != None) {
     return Err("unexpected division fields")
   }
-  if ["derivative", "primitive", "division"].contains(g.kind) {
+  if ["derivative", "primitive", "division", "definite"].contains(g.kind) {
     if g.given != Given.Real || g.variable == "" || g.kind != rule {
       return Err("expected an unconditional polynomial goal")
+    }
+    if rule == "definite" {
+      return interval_rule(g)
     }
     if rule == "division" {
       return division_rule(g)
@@ -352,7 +431,7 @@ pub fn apply_rule(g: Goal, rule: String, points: Array[String]) -> Result[Proof,
 }
 
 pub fn verify(g: Goal, p: Proof) -> Status {
-  if p.version != 2 || !["identity", "trig", "absolute", "poly", "fraction", "positive", "witness", "induction", "derivative", "primitive", "division"].contains(p.rule) {
+  if p.version != 2 || !["identity", "trig", "absolute", "poly", "fraction", "positive", "witness", "induction", "derivative", "primitive", "division", "definite"].contains(p.rule) {
     return Unsupported
   }
   if validate(g.given).is_err() || p.target != target(g) {

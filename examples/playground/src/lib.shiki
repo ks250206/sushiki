@@ -37,16 +37,40 @@ fn assumptions(raw: String) -> Result[s.Given, String] {
   Ok(h)
 }
 
+fn axis(raw: String) -> String { if raw == "real" || raw == "" { "x" } else { raw } }
+fn equation(g: s.Goal) -> String {
+  let a = s.latex(g.lhs)
+  let b = s.latex(g.rhs)
+  let x = g.variable
+  match g.kind {
+    "derivative" => "\\frac{\\partial}{\\partial " + x + "}(" + a + ") \\stackrel{?}{=} " + b,
+    "primitive" => "\\frac{\\partial}{\\partial " + x + "}(" + b + ") \\stackrel{?}{=} " + a,
+    "definite" => {
+      let (lo, hi) = g.interval.unwrap()
+      "\\int_{" + s.latex(s.Expr.Num(lo)) + "}^{" + s.latex(s.Expr.Num(hi)) + "} (" + a + ")\\,d" + x + " \\stackrel{?}{=} " + b
+    },
+    "sum" => "\\sum_{n=" + g.start.to_string() + "}^{N} (" + a + ") \\stackrel{?}{=} " + s.latex(s.subs(g.rhs, "n", s.symbol("N"))),
+    "division" => a + " \\stackrel{?}{=} (" + s.latex(g.divisor.unwrap()) + ")(" + b + ") + " + s.latex(g.remainder.unwrap()),
+    "ge" => a + " \\ge " + b,
+    _ => a + " \\stackrel{?}{=} " + b,
+  }
+}
 fn evidence(mode: String, a: s.Expr, b: s.Expr, raw: String, data: String) -> Result[String, String] {
   let kind = if mode == "prove" { "eq" } else { mode }
-  let polynomial = ["primitive", "derivative", "division"].contains(kind)
+  let polynomial = ["primitive", "derivative", "division", "definite"].contains(kind)
   let h = if kind == "sum" || polynomial { s.Given.Real } else { assumptions(raw)? }
   let start = if kind == "sum" && raw != "real" && raw != "" { raw.to_int().ok_or("expected integer start")? } else { 1 }
-  let g = if kind == "division" {
+  let g = if kind == "definite" {
+    let args = raw.split(";")
+    if args.len() != 3 {
+      return Err("積分変数と両端を指定してください")
+    }
+    s.integral_goal(a, args[0], exact.rational(args[1])?, exact.rational(args[2])?, b)
+  } else if kind == "division" {
     let (u, r) = raw.split_once(";").ok_or("商と余りを入力してください")?
     s.division_goal(a, b, s.parse(u)?, s.parse(r)?, "x")
   } else {
-    s.Goal { lhs: a, rhs: b, kind, given: h, start, variable: if polynomial { "x" } else { "n" }, .. }
+    s.Goal { lhs: a, rhs: b, kind, given: h, start, variable: if polynomial { axis(raw) } else { "n" }, .. }
   }
   let p = if data == "" { s.prove(g, 128)? } else { s.load_proof(data)? }
   if p.verdict == s.Verdict.Unknown && data == "" {
@@ -66,7 +90,7 @@ fn evidence(mode: String, a: s.Expr, b: s.Expr, raw: String, data: String) -> Re
   }
   let mut lines = [title, "再検査に成功"]
   for i in 0..<p.steps.len() { lines = lines.push((i + 1).to_string() + ". " + p.steps[i]) }
-  Ok(lines.join("\n") + "\n@@proof@@\n" + s.save_proof(p)?)
+  Ok(lines.join("\n") + "\n@@math@@\n" + equation(g) + "\n@@proof@@\n" + s.save_proof(p)?)
 }
 
 fn display(e: s.Expr) -> String { s.show(e) + "\n" + s.latex(e) }
@@ -87,7 +111,26 @@ fn matrix(mode: String, raw: String) -> Result[String, String] {
   if mode == "rank" {
     return Ok(s.rank(m)?.to_string())
   }
+  if mode == "lu" {
+    let u = s.lu(m)?
+    return Ok("PA = LU\nP = " + matrix_text(u.permutation).0 + "\nL = " + matrix_text(u.lower).0 + "\nU = " + matrix_text(u.upper).0)
+  }
+  if mode == "diagonalize" {
+    let d = s.diagonalize(m)?
+    return Ok("AP = PD\nP = " + matrix_text(d.vectors).0 + "\nD = " + matrix_text(d.diagonal).0)
+  }
+  if mode == "eigenvectors" {
+    let mut lines: Array[String] = []
+    for space in s.eigenvectors(m)? {
+      lines = lines.push("λ = " + s.show(space.value) + "  重複度 " + space.multiplicity.to_string() + "  基底 [" + matrix_text(space.basis).0 + "]")
+    }
+    return Ok(lines.join("\n"))
+  }
   let rows = if mode == "rref" { s.rref(m)? } else { s.inverse(m)? }
+  let (plain, tex) = matrix_text(rows)
+  Ok(plain + "\n" + tex)
+}
+fn matrix_text(rows: Array[Array[s.Expr]]) -> (String, String) {
   let mut lines: Array[String] = []
   let mut tex: Array[String] = []
   for row in rows {
@@ -100,18 +143,60 @@ fn matrix(mode: String, raw: String) -> Result[String, String] {
     lines = lines.push(cells.join(", "))
     tex = tex.push(math.join(" & "))
   }
-  Ok(lines.join("; ") + "\n\\begin{pmatrix}" + tex.join("\\\\") + "\\end{pmatrix}")
+  (lines.join("; "), "\\begin{pmatrix}" + tex.join("\\\\") + "\\end{pmatrix}")
 }
 fn compute(mode: String, left: String, right: String, raw: String, data: String) -> Result[String, String] {
-  if ["det", "inverse", "charpoly", "rref", "rank"].contains(mode) {
+  if ["det", "inverse", "charpoly", "rref", "rank", "lu", "diagonalize", "eigenvectors"].contains(mode) {
     return matrix(mode, left)
   }
+  if mode == "latex" {
+    return Ok(display(s.parse_latex(left)?))
+  }
   let a = s.parse(left)?
+  if mode == "lemma" {
+    let h = assumptions("real")?
+    let goal = s.Goal { kind: "eq", lhs: s.parse(right)?, rhs: s.parse(raw)?, given: h, .. }
+    let book = s.register_lemma([], "saved", goal, s.load_proof(data)?)?
+    return Ok(display(s.rewrite_lemma(book, "saved", a, h, false)?))
+  }
+  if mode == "plot" {
+    let (low, high) = right.split_once(",").ok_or("x の範囲は下限,上限で指定してください")?
+    let lo = low.trim().to_f64().ok_or("下限")?
+    let hi = high.trim().to_f64().ok_or("上限")?
+    if !lo.is_finite() || !hi.is_finite() || lo >= hi || lo < -1000000.0 || hi > 1000000.0 {
+      return Err("範囲を確認してください")
+    }
+    let mut samples: Array[String] = []
+    let mut count = 0
+    for i in 0..<401 {
+      let t = lo + (hi - lo) * i.to_f64() / 400.0
+      match s.evalf(a, "x", t) {
+        Ok(y) => {
+          count += 1
+          samples = samples.push(y.to_string())
+        },
+        _ => { samples = samples.push("") },
+      }
+    }
+    if count == 0 {
+      return Err("表示範囲内で評価できません。変数は x のみです")
+    }
+    return Ok("y = " + s.show(a) + "\n@@plot@@\n" + Json.encode(samples)?)
+  }
+  if mode == "system" {
+    let pairs = s.solve_system(a, s.parse(right)?, "x", "y")?
+    if pairs.is_empty() {
+      return Ok("実数解なし")
+    }
+    let mut lines: Array[String] = []
+    for (x, y) in pairs { lines = lines.push("(x, y) = (" + s.show(x) + ", " + s.show(y) + ")") }
+    return Ok(lines.join("\n"))
+  }
   if mode == "divrem" {
     let (u, r) = s.div_rem(a, s.parse(right)?, "x")?
     return Ok("商 = " + s.show(u) + "\n余り = " + s.show(r))
   }
-  if ["prove", "ge", "sum", "derivative", "primitive", "division"].contains(mode) {
+  if ["prove", "ge", "sum", "derivative", "primitive", "division", "definite"].contains(mode) {
     return evidence(mode, a, s.parse(right)?, raw, data)
   }
   if mode == "solve" {
@@ -154,8 +239,10 @@ fn compute(mode: String, left: String, right: String, raw: String, data: String)
     return Ok(lines.join("\n"))
   }
   let value = match mode {
-    "diff" => s.diff(a, "x")?,
-    "integrate" => s.integrate(a, "x")?,
+    "gcd" => s.poly_gcd(a, s.parse(right)?, "x")?,
+    "lcm" => s.poly_lcm(a, s.parse(right)?, "x")?,
+    "diff" => s.diff(a, axis(raw))?,
+    "integrate" => s.integrate(a, axis(raw))?,
     "factor" => s.factor(a, "x")?,
     "series" => s.taylor(a, "x", 0, if right == "" { 5 } else { right.to_int().ok_or("order")? })?,
     "limit" => s.limit(a, "x", right.to_int().ok_or("integer point")?)?,

@@ -1,3 +1,4 @@
+import expr
 // Truncated power series over Q. Coefficients are normalized by k!.
 // Analytic composition uses y'=u'y, s'=u'c, c'=-u's and (log u)'=u'/u.
 import expr.{Expr, q, int, sub, symbol, pow, mul, add}
@@ -32,6 +33,18 @@ fn quotient(a: Array[Rational], b: Array[Rational]) -> Result[Array[Rational], S
   Ok(out)
 }
 fn compose(f: String, u: Array[Rational], n: Int) -> Result[Array[Rational], String] {
+  // Positive exact square root at the center. Match coefficients of v²=u.
+  if f == "sqrt" && u[0] > q(0) {
+    if let Expr.Num(root) = expr.sqrt(Expr.Num(u[0])) {
+      let mut v = vector(root, n)
+      for k in 1..<(n + 1) {
+        let mut r = u[k]
+        for j in 1..<k { r = r.sub(v[j].mul(v[k - j])?)? }
+        v[k] = r.div(q(2) * root)?
+      }
+      return Ok(v)
+    }
+  }
   if f == "ln" && u[0] == q(1) {
     let mut v = vector(q(0), n)
     for k in 1..<(n + 1) { v[k - 1] = q(k) * u[k] }

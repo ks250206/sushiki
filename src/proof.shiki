@@ -1,3 +1,4 @@
+import std.exact.{Rational}
 import expr.{Expr, q, int, sub, subs, symbol}
 import context.{Given, validate, domain, sample, accepts}
 import evidence.{Verdict, Goal, Proof, Status, apply_rule, unknown, symbols, verify}
@@ -51,6 +52,7 @@ pub fn prove(g: Goal, budget: Int) -> Result[Proof, String] {
     "derivative" => ["derivative"],
     "primitive" => ["primitive"],
     "division" => ["division"],
+    "definite" => ["definite"],
     _ => return Err("unknown relation"),
   }
   let mut reason = "no applicable rule"
@@ -112,4 +114,65 @@ pub fn division_goal(f: Expr, d: Expr, quotient: Expr, r: Expr, x: String) -> Go
 }
 pub fn prove_division(f: Expr, d: Expr, quotient: Expr, r: Expr, x: String) -> Proof {
   attempt(division_goal(f, d, quotient, r, x))
+}
+
+pub fn integral_goal(f: Expr, x: String, lo: Rational, hi: Rational, candidate: Expr) -> Goal {
+  Goal { kind: "definite", lhs: f, rhs: candidate, variable: x, interval: Some((lo, hi)), .. }
+}
+pub fn prove_definite(f: Expr, x: String, lo: Int, hi: Int, candidate: Expr) -> Proof {
+  attempt(integral_goal(f, x, q(lo), q(hi), candidate))
+}
+
+// Clients may deserialize or construct a book, so check every use, too.
+pub struct Lemma { pub name: String, pub goal: Goal, pub proof: Proof }
+fn valid_lemma(item: Lemma) -> Bool {
+  item.goal.kind == "eq" && item.proof.verdict == Verdict.Proved && verify(item.goal, item.proof) == Status.Valid
+}
+pub fn register_lemma(book: Array[Lemma], name: String, goal: Goal, proof: Proof) -> Result[Array[Lemma], String] {
+  if name.trim() == "" {
+    return Err("empty lemma name")
+  }
+  for item in book { if item.name == name {
+    return Err("duplicate lemma name")
+  }
+  }
+  let item = Lemma { name, goal, proof }
+  if !valid_lemma(item) {
+    return Err("expected a verified equality")
+  }
+  Ok(book.push(item))
+}
+fn replace_term(e: Expr, a: Expr, b: Expr) -> Expr {
+  if e == a {
+    return b
+  }
+  match e {
+    Expr.Sum(u, v) => Expr.Sum(replace_term(u, a, b), replace_term(v, a, b)),
+    Expr.Mul(u, v) => Expr.Mul(replace_term(u, a, b), replace_term(v, a, b)),
+    Expr.Div(u, v) => Expr.Div(replace_term(u, a, b), replace_term(v, a, b)),
+    Expr.Pow(u, k) => Expr.Pow(replace_term(u, a, b), k),
+    Expr.Call(f, u) => Expr.Call(f, replace_term(u, a, b)),
+    _ => e,
+  }
+}
+pub fn rewrite_lemma(book: Array[Lemma], name: String, e: Expr, given: Given, reverse: Bool) -> Result[Expr, String] {
+  let mut found: Option[Lemma] = None
+  for item in book {
+    if item.name == name {
+      if found != None {
+        return Err("ambiguous lemma")
+      }
+      found = Some(item)
+    }
+  }
+  let item = found.ok_or("unknown lemma")?
+  if item.goal.given != given || !valid_lemma(item) {
+    return Err("invalid lemma or assumptions")
+  }
+  let g = item.goal
+  let out = if reverse { replace_term(e, g.rhs, g.lhs) } else { replace_term(e, g.lhs, g.rhs) }
+  if out == e {
+    return Err("no matching term")
+  }
+  Ok(out)
 }

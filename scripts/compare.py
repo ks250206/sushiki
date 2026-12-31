@@ -79,6 +79,16 @@ for k in range(1, 21):
         ('division', source(f), source(d), f'{source(u-1)};{source(r+d)}', False),
     ])
 
+for k in range(1, 13):
+    f = x*y**2 + k*x**2*y/(k+1) - y
+    df = sp.diff(f, y)
+    primitive = sp.integrate(f, y) + k*x**3
+    area = sp.integrate(f, (y, sp.Rational(1,2), 2 - k))
+    for mode, expected, params in [('derivative', df, 'y'), ('primitive', primitive, 'y'),
+                                   ('definite', area, f'y;1/2;{2-k}')]:
+        checks.append((mode, source(f), source(expected), params, True))
+        checks.append((mode, source(f), source(expected + x*y), params, False))
+
 js = r"""
 import { calculate, evaluate } from './docs/engine.mjs'
 for (const [op, f, g, params, valid] of JSON.parse(process.argv[1])) {
@@ -95,3 +105,57 @@ for (const [op, f, g, params, valid] of JSON.parse(process.argv[1])) {
 """
 subprocess.run(['node', '--input-type=module', '-e', js, json.dumps(checks)], check=True)
 print(f"{len(checks)} SymPy certificate comparisons passed")
+
+# Check decompositions by reconstruction so pivot and eigenvector choices
+# need not coincide with those made by SymPy.
+extra = []
+for k in range(1, 13):
+    f, g = (x-k)**2*(x+1), (x-k)*(x+2)
+    h = sp.expand((x**2+x+1)**2*(x-k))
+    system = [x+y-k-1, x*x+y*y-k*k-1]
+    extra.extend([
+        ('gcd', source(f), source(g), sp.gcd(f, g)),
+        ('lcm', source(f), source(g), sp.lcm(f, g)),
+        ('factor', source(h), '', h),
+        ('system', *map(source, system), sp.nonlinsolve(system, [x, y])),
+        ('integrate', f'2*x*cos(x^2+{k})', '', 2*x*sp.cos(x*x+k)),
+        ('integrate', f'x^2*sin({k}*x)', '', x**2*sp.sin(k*x)),
+        ('limit', f'(sqrt({k*k}+x)-{k})/x', '0', sp.limit((sp.sqrt(k*k+x)-k)/x, x, 0)),
+        ('latex', rf'\frac{{{k}x^{{2}}y}}{{3}}', '', k*x**2*y/3),
+        ('lu', f'0,{k};2,3', '', sp.Matrix([[0,k],[2,3]])),
+        ('diagonalize', f'{k},1;1,{k}', '', sp.Matrix([[k,1],[1,k]])),
+    ])
+js = """
+import {calculate} from './docs/engine.mjs'
+const cases = JSON.parse(process.argv[1])
+console.log(JSON.stringify(cases.map(([op,a,b])=>calculate(op,a,b,'real'))))
+"""
+results = json.loads(subprocess.check_output(['node', '--input-type=module', '-e', js,
+    json.dumps([row[:3] for row in extra])]))
+
+
+def as_matrix(line):
+    return sp.Matrix([[sp.Rational(v) for v in row.split(', ')]
+                      for row in line.split(' = ')[1].split('; ')])
+
+
+for (op, a, b, expected), out in zip(extra, results, strict=True):
+    assert not out.startswith('エラー'), (op, a, b, out)
+    lines = out.splitlines()
+    if op == 'lu':
+        perm, lower, upper = map(as_matrix, lines[1:])
+        assert perm*expected == lower*upper and lower.is_lower and upper.is_upper
+    elif op == 'diagonalize':
+        basis, diag = map(as_matrix, lines[1:])
+        assert expected*basis == basis*diag and basis.det() and diag.is_diagonal()
+    elif op == 'system':
+        pairs = [tuple(map(sp.Rational, line.split(' = (')[1][:-1].split(', '))) for line in lines]
+        assert len(pairs) == len(expected) and sp.FiniteSet(*pairs) == expected
+    else:
+        value = sp.sympify(lines[0].replace('^', '**'), locals={'x':x, 'y':y})
+        if op == 'integrate':
+            value = sp.diff(value, x)
+        if op == 'factor':
+            assert value.is_Mul
+        assert sp.simplify(value-expected) == 0, (op, a, value, expected)
+print(f"{len(extra)} additional SymPy comparisons passed")
