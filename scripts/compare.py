@@ -169,11 +169,11 @@ coeffs = [(0, 0), (1, 0), (-1, 0), (2, 1), (-4, 4), (1, 2),
           (0, -2), (3, 2), (0, 1), (2, 5), (-2, -3), (3, 1)]
 for k, (a, b) in enumerate(coeffs, 1):
     t = sp.Rational(2*k-11, 4)
-    z = (k+sp.I)**3/(2-sp.I)
+    complex_value = (k+sp.I)**3/(2-sp.I)
     f = x**2+2*k*x+k*k+2
     forcing = x*x/k + x - k
     v5.extend([
-        ('rect', source(z), '', 'real', z),
+        ('rect', source(complex_value), '', 'real', complex_value),
         ('complex', f'(x+{k}*I)^2', source(sp.expand((x+k*sp.I)**2)), 'real', True),
         ('csolve', source(f), '', 'real', sp.solveset(f, x, domain=sp.S.Complexes)),
         ('integrate', f'exp(-x^2+{k}*x-1)', '', 'real', sp.exp(-x**2+k*x-1)),
@@ -258,12 +258,12 @@ for k in range(1, 17):
     for op, expected in [('union', a | b), ('intersection', a & b), ('difference', a-b)]:
         v6.append((op, f'[-{k},{k})', f'{{-{k}}} | (0,{k+1})', 'real', expected))
     v6.append(('complement', f'[-{k},{k})', '', 'real', sp.S.Reals-a))
-    for eq, source, op, rhs in [
+    for eq, expr_text, op, rhs in [
             (x**2 <= k, 'x^2', '<=', k),
             ((x+k)/(x-k) > 0, f'(x+{k})/(x-{k})', '>', 0),
             ((x-1)**2 >= k, '(x-1)^2', '>=', k),
             (sp.Abs(2*x+1) < k, 'abs(2*x+1)', '<', k)]:
-        v6.append(('inequality', source, str(rhs), op,
+        v6.append(('inequality', expr_text, str(rhs), op,
                    sp.solve_univariate_inequality(eq, x, relational=False)))
 
 p, q, r = sp.symbols('p q r')
@@ -330,3 +330,73 @@ for (op,a,b,c,expected), out in zip(v7,results,strict=True):
     else:
         assert parse_region(out)==expected, (op,a,b,c,out,expected)
 print(f"{len(v7)} algebraic, domain and implication comparisons and v0.6 replay passed")
+
+v8 = []
+for k in range(1, 21):
+    f = sp.sin(k*x**2)
+    g = sp.exp(k*x)*sp.cos(x)
+    h = sp.cosh(x+k*y)
+    system = [x+y+z-2*k, y-x-1, z**2-k**2]
+    radical = k*k+1
+    matrix = sp.Matrix([[0,radical],[1,0]])
+    v8.extend([
+        ('derivative', source(f), source(sp.diff(f,x)), True),
+        ('derivative', source(g), source(sp.diff(g,x)), True),
+        ('derivative', source(h), source(sp.diff(h,x)), True),
+        ('derivative', source(f), source(sp.diff(f,x)+1), False),
+        ('primitive', source(sp.diff(g,x)), source(g+7), True),
+        ('periodic', f'sin({k}*x)', '1/2',
+         {sp.pi*(sp.Rational(1,6)+2*sp.Symbol('n'))/k,
+          sp.pi*(sp.Rational(5,6)+2*sp.Symbol('n'))/k}),
+        ('polys', ';'.join(map(source,system)), 'x,y,z', sp.nonlinsolve(system,[x,y,z])),
+        ('diagonalize', f'0,{radical};1,0','', matrix),
+    ])
+    for t in [sp.sqrt(radical), sp.sqrt(radical)+1]:
+        v = sp.Matrix([t,1])
+        v8.append(('eigenpair',f'0,{radical};1,0',f'sqrt({radical}); {source(t)},1',
+                   matrix*v==sp.sqrt(radical)*v))
+
+run_v8 = r"""
+import {calculate,evaluate} from './docs/engine.mjs'
+import fs from 'node:fs'
+const legacy=['logic','(x>1) & (x<3)','x^2>1','real']
+const checked=calculate(...legacy)
+if(!checked.startsWith('証明成立') || evaluate(...legacy,checked.split('\n@@proof@@\n')[1])!==checked)
+    throw Error(checked)
+for (const {inputs,proof} of JSON.parse(fs.readFileSync('validation/fixtures/v07.json'))) {
+  const out=evaluate(...inputs,JSON.stringify(proof))
+  if(!out.includes('再検査に成功'))throw Error([inputs,out])
+}
+console.log(JSON.stringify(JSON.parse(process.argv[1]).map(([mode,a,b])=>{
+  const args=[mode,a,b,'real']
+  const out=calculate(...args)
+  if(['eigenpair','derivative','primitive'].includes(mode)){
+    const data=out.split('\n@@proof@@\n')[1]
+    if(!data || evaluate(...args,data)!==out)throw Error([args,out])
+  }
+  return out.split('\n@@')[0]
+})))
+"""
+results=json.loads(subprocess.check_output(['node','--input-type=module','-e',run_v8,
+    json.dumps([row[:3] for row in v8])]))
+
+def radical_matrix(line):
+    return sp.Matrix([[read_expr(v) for v in row.split(', ')]
+                      for row in line.split(' = ')[1].split('; ')])
+
+for (op,a,b,expected),out in zip(v8,results,strict=True):
+    lines=out.splitlines()
+    assert lines[0]!='エラー', (a,b,out)
+    if op=='diagonalize':
+        basis,diag=map(radical_matrix,lines[1:])
+        assert diag.is_diagonal() and basis.det()!=0
+        assert (expected*basis-basis*diag).applyfunc(sp.simplify)==sp.zeros(2)
+    elif op=='periodic':
+        terms=lines[0].split('　')[0].removeprefix('x = ').split(' または ')
+        assert len(terms)==2 and set(map(lambda e:sp.expand(read_expr(e)),terms))==set(map(sp.expand,expected))
+    elif op=='polys':
+        rows=[tuple(map(sp.Rational,t.split(' = ')[1][1:-1].split(', '))) for t in lines]
+        assert len(rows)==len(expected) and sp.FiniteSet(*rows)==expected
+    else:
+        assert lines[0]==('証明成立' if expected else '候補が不正解'), (a,b,out)
+print(f"{len(v8)} elementary, periodic, multivariate and eigenpair comparisons and v0.7 replay passed")

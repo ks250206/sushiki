@@ -1,3 +1,5 @@
+pub import quadratic.{verify_eigenpair}
+pub import periodic.{Periodic, solve_periodic, periodic_terms}
 pub import logic.{Formula, TruthTable, parse_logic, truth_table, satisfiable, entails}
 pub import order.{Regions, condition_regions, reduce_conditions, refine, Truth, ask, solve_inequality}
 pub import sets.{Edge, Span, RealSet, empty_set, real_line, interval, singleton, finite_set, radical, member, set_union, intersection, difference, complement, subset, parse_set, show_set}
@@ -10,10 +12,10 @@ pub import roots.{RealRoot, SolutionSet, solve_set, Root, Isolation, SignChart, 
 pub import matrix.{LU, lu, Eigenspace, eigenvectors, Diagonalization, diagonalize, rref, rank, charpoly, det, inverse, matmul, linear_solve, eigenvalues}
 pub import calculus.{Transform, laplace_with_domain, Limit, limit_side, limit_infinity, diff_n, definite_q, diff, integrate, definite, taylor, limit, ode_linear, laplace, gradient, divergence, curl, bisect}
 pub import evidence.{Goal, Proof, Verdict, Status, verify, save_proof, load_proof}
-pub import proof.{implication_goal, prove_implication, logic_goal, prove_logic, relation_goal, prove_relation, prove_complex, ode_goal, prove_ode, Lemma, register_lemma, rewrite_lemma, integral_goal, prove_definite, prove_derivative, prove_primitive, prove_division, division_goal, telescope, prove, prove_sum_from, prove_equal, prove_under, prove_ge, prove_sum, check, check_chain}
+pub import proof.{eigenpair_goal, prove_eigenpair, implication_goal, prove_implication, logic_goal, prove_logic, relation_goal, prove_relation, prove_complex, ode_goal, prove_ode, Lemma, register_lemma, rewrite_lemma, integral_goal, prove_definite, prove_derivative, prove_primitive, prove_division, division_goal, telescope, prove, prove_sum_from, prove_equal, prove_under, prove_ge, prove_sum, check, check_chain}
 pub import expr.{gamma, erf, erfc, sinh, cosh, Expr, int, symbol, add, sub, mul, div, pow, neg, call, sin, cos, sqrt, exp, subs, substitute, evalf}
 pub import syntax.{parse_latex, parse, parse_with, Limits, show, latex}
-pub import poly.{poly_gcd, poly_lcm, solve_system, div_rem, expand, simplify, together, solve, factor, apart, cancel, Reduction}
+pub import poly.{solve_polys, poly_gcd, poly_lcm, solve_system, div_rem, expand, simplify, together, solve, factor, apart, cancel, Reduction}
 @test fn smoke() {
   let e = parse("x^2 + 1/3").unwrap()
   assert show(e) == "x^2 + 1/3"
@@ -82,7 +84,7 @@ fn read(t: String) -> Expr { parse(t).unwrap() }
   assert prove_equal(e, int(1)).verdict == Verdict.Conditional
   let nz = Given.Nonzero("x")
   assert check(e, int(1), nz, prove_under(e, int(1), nz))
-  assert prove_equal(read("sin(x)"), int(1)).verdict == Verdict.Unknown
+  assert prove_equal(read("sin(x)"), int(1)).verdict == Verdict.Disproved
   assert prove_ge(read("(x-y)^2+1"), int(0), Given.Real).verdict == Verdict.Proved
   assert prove_ge(x, int(0), Given.Real).verdict == Verdict.Disproved
   assert prove_ge(x, int(0), h).verdict == Verdict.Proved
@@ -293,7 +295,7 @@ fn read(t: String) -> Expr { parse(t).unwrap() }
   let d = read("1999999999999999999998*x/10001")
   assert prove_derivative(f, d, "x").verdict == Verdict.Proved
   assert prove_primitive(d, f, "x").verdict == Verdict.Proved
-  assert prove_derivative(read("sin(x)"), read("cos(x)"), "x").verdict == Verdict.Unknown
+  assert prove_derivative(read("sin(x)"), read("cos(x)"), "x").verdict == Verdict.Proved
   assert prove_primitive(read("x*y"), int(0), "x").verdict == Verdict.Disproved
   assert prove_derivative(read("x/x"), int(0), "x").verdict == Verdict.Unknown
   let g = Goal { kind: "primitive", lhs: int(1), rhs: int(0), variable: "x", given: Given.Nonnegative("x"), .. }
@@ -399,7 +401,7 @@ fn read(t: String) -> Expr { parse(t).unwrap() }
   assert diagonalize(jordan).is_err()
   assert eigenvectors(jordan).unwrap()[0].multiplicity == 2
   assert diagonalize([[int(1), int(0)], [int(0), int(1)]]).is_ok()
-  assert eigenvectors([[int(1), int(1)], [int(1), int(0)]]).is_err()
+  assert eigenvectors([[int(1), int(1)], [int(1), int(0)]]).is_ok()
   assert lu([[int(1), int(2)]]).is_err()
 }
 
@@ -699,4 +701,85 @@ fn read(t: String) -> Expr { parse(t).unwrap() }
     let f = parse_logic(t).unwrap()
     assert satisfiable(f).unwrap() == truth_table(f).unwrap().results.contains(true)
   }
+}
+
+@test fn smooth_replay() {
+  for (a, b) in [("sin(x^2)", "2*x*cos(x*x)"), ("exp(x*y)", "y*exp(y*x)"), ("x*cos(x)", "cos(x)-x*sin(x)"), ("sinh(exp(x))", "cosh(exp(x))*exp(x)")] {
+    let g = Goal { kind: "derivative", lhs: read(a), rhs: read(b), variable: "x", .. }
+    let p = prove(g, 0).unwrap()
+    assert p.verdict == Verdict.Proved && verify(g, p) == Status.Valid
+    assert verify(g, Proof { steps: [], ..p }) == Status.Invalid
+    assert prove_primitive(read(b), read(a), "x").verdict == Verdict.Proved
+  }
+  assert prove_equal(read("cosh(x)^2-sinh(x)^2"), int(1)).verdict == Verdict.Proved
+  assert prove_equal(read("x*cos(x)^2+x*sin(x)^2"), symbol("x")).verdict == Verdict.Proved
+  assert prove_derivative(read("sin(x)"), read("sin(x)"), "x").verdict == Verdict.Disproved
+  assert prove_primitive(read("1/x"), read("ln(x)"), "x").verdict == Verdict.Unknown
+  assert prove_derivative(read("sqrt(x)^2"), int(1), "x").verdict == Verdict.Unknown
+}
+@test fn periodic_families() {
+  let z = solve_periodic(read("sin(x)"), int(0), "x").unwrap()
+  assert periodic_terms(z, "n") == [read("n*pi()")]
+  let p = solve_periodic(read("sin(2*x)"), read("1/2"), "x").unwrap()
+  assert p.period == expr.q(1)
+  assert p.offsets == [expr.q(1) / expr.q(12), expr.q(5) / expr.q(12)]
+  let c = solve_periodic(read("cos(-x+pi()/2)"), int(0), "x").unwrap()
+  assert c == z
+  let t = solve_periodic(read("tan(3*x+1)"), int(-1), "x").unwrap()
+  assert t.period == expr.q(1) / expr.q(3) && t.shift == -expr.q(1) / expr.q(3)
+  assert t.offsets == [expr.q(1) / expr.q(4)]
+  assert solve_periodic(read("cos(x)"), int(2), "x").unwrap().offsets.is_empty()
+  assert solve_periodic(read("sin(x*x)"), int(0), "x").is_err()
+  assert solve_periodic(read("sin(x)"), read("1/3"), "x").is_err()
+}
+@test fn affine_elimination() {
+  let xs = ["x", "y", "z"]
+  let fs = [read("x+y+z-6"), read("y-x-1"), read("z^2-9")]
+  let rows = solve_polys(fs, xs).unwrap()
+  assert rows.len() == 2 && rows.contains([int(1), int(2), int(3)]) && rows.contains([int(4), int(5), int(-3)])
+  for row in rows {
+    for f in fs {
+      assert simplify(substitute(f, [("x", row[0]), ("y", row[1]), ("z", row[2])])) == int(0)
+    }
+  }
+  assert solve_polys([read("x^2-1"), read("y^2-1"), read("z^2-1")], xs).unwrap().len() == 8
+  assert solve_polys([read("x-3"), read("x-4")], ["x"]).unwrap().is_empty()
+  assert solve_polys([read("x*y-1")], ["x", "y"]).is_err()
+  assert solve_polys(fs, ["x", "x", "z"]).is_err()
+  assert solve_polys(fs, ["x", "y"]).is_err()
+}
+@test fn quadratic_spectrum() {
+  let z = int(0)
+  let u = int(1)
+  let a = [[z, int(2)], [u, z]]
+  let d = diagonalize(a).unwrap()
+  for i in 0..<2 {
+    assert verify_eigenpair(a, d.diagonal[i][i], [d.vectors[0][i], d.vectors[1][i]]).unwrap()
+  }
+  assert verify_eigenpair(a, read("sqrt(2)"), [read("sqrt(2)"), u]).unwrap()
+  assert !verify_eigenpair(a, read("sqrt(2)"), [z, z]).unwrap()
+  assert !verify_eigenpair(a, read("sqrt(2)"), [u, u]).unwrap()
+  for m in [[[u, u], [u, z]], [[z, int(2), z], [u, z, z], [z, z, int(3)]]] {
+    let spaces = eigenvectors(m).unwrap()
+    assert spaces.len() == m.len()
+    for e in spaces {
+      assert verify_eigenpair(m, e.value, e.basis[0]).unwrap()
+    }
+  }
+}
+
+@test fn eigenpair_replay() {
+  let a = [[int(0), int(2)], [int(1), int(0)]]
+  let l = read("sqrt(2)")
+  let v = [l, int(1)]
+  let g = eigenpair_goal(a, l, v)
+  let wrong = Goal { eigen: g.eigen, ..logic_goal("p", "p") }
+  assert prove(wrong, 0).unwrap().verdict == Verdict.Unknown
+  let p = prove_eigenpair(a, l, v)
+  assert p.verdict == Verdict.Proved && verify(g, load_proof(save_proof(p).unwrap()).unwrap()) == Status.Valid
+  let h = eigenpair_goal(a, l, [int(1), int(1)])
+  assert verify(h, p) == Status.Invalid
+  let r = prove(h, 0).unwrap()
+  assert r.verdict == Verdict.Disproved && verify(h, r) == Status.Valid
+  assert verify(eigenpair_goal([[int(1), int(2)], [int(1), int(0)]], l, v), p) == Status.Invalid
 }

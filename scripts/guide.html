@@ -14,7 +14,7 @@
 </div></header>
 <main>
 <section class="hero">
-<div><p class="eyebrow">SHIKI / SYMBOLIC MATH · v0.7.0</p>
+<div><p class="eyebrow">SHIKI / SYMBOLIC MATH · v0.8.0</p>
 <h1>数式を変形し、<br>命題を証明する。</h1>
 <p>sushiki（数式）は Shiki の記号計算ライブラリです。<br>不等式の解を数直線で調べ、仮定を変えて証明や反例を確かめられます。</p>
 <a class="cta" href="#start">導入ガイド <span>↓</span></a><a href="#play">ブラウザで試す ↓</a></div>
@@ -31,6 +31,8 @@
 <section id="play" class="lab">
 <div class="title"><h2>数式を試す</h2><small>ブラウザ内で計算 · 入力の送信なし</small></div>
 <div class="presets">
+<button data-op="derivative" data-lhs="sin(x^2)" data-rhs="2*x*cos(x^2)">合成関数の証明</button>
+<button data-op="periodic">周期解</button><button data-op="polys">3変数の連立方程式</button><button data-op="eigenpair">固有対の検査</button>
 <button data-op="conditions">連立不等式</button><button data-op="implies">条件から証明</button>
 <button data-op="logic" data-lhs="a &amp; b &amp; c &amp; d &amp; e &amp; f &amp; g &amp; h &amp; i" data-rhs="i">9変数の証明</button>
 <button data-op="inequality">不等式を解く</button><button data-op="order">整数での証明</button><button data-op="difference">集合の差</button><button data-op="logic">命題の証明</button><button data-op="truth">真理値表</button>
@@ -44,6 +46,7 @@
 <div class="work">
 <form id="calc">
 <div class="row"><label>操作<select id="mode">
+<optgroup label="周期解・多変数・固有対"><option value="periodic">三角関数の周期解</option><option value="polys">多変数の連立方程式</option><option value="eigenpair">固有対の検査</option></optgroup>
 <optgroup label="集合・不等式・論理">
 <option value="conditions">複合条件の実数解</option><option value="implies">条件から結論を証明</option>
 <option value="inequality">不等式の実数解</option>
@@ -140,11 +143,11 @@
 <p class="hint">通常の入力では積は <code>2*x</code>、べき乗は <code>x^2</code>、分数は <code>1/3</code> と入力します。「LaTeXを読み込む」では <code>\frac{x^{2}}{3}</code> も使えます。入力は 8,192 文字、実行は 15 秒までです。</p>
 </section>
 <div class="book">
-<aside><nav><b>ガイド</b><a href="#start">01　導入と最初の式</a><a href="#v07">v0.7 条件からの証明</a><a href="#v06">v0.6 集合と論理</a><a href="#v05">v0.5 複素数と微分方程式</a><a href="#algebra">02　式変形と求解</a><a href="#analysis">03　微積分と行列</a><a href="#proof">04　証明と反例</a><a href="#api">05　API 一覧</a><a href="#limits">06　制限と検証</a></nav></aside>
+<aside><nav><b>ガイド</b><a href="#start">01　導入と最初の式</a><a href="#v08">v0.8 周期解と証明</a><a href="#v07">v0.7 条件からの証明</a><a href="#v06">v0.6 集合と論理</a><a href="#v05">v0.5 複素数と微分方程式</a><a href="#algebra">02　式変形と求解</a><a href="#analysis">03　微積分と行列</a><a href="#proof">04　証明と反例</a><a href="#api">05　API 一覧</a><a href="#limits">06　制限と検証</a></nav></aside>
 <article>
 <section id="start"><div class="eyebrow">01 &nbsp; GET STARTED</div><h2>導入と最初の式</h2>
 <p><a href="https://github.com/ks250206/shiki-lang/releases/tag/v0.14.3">Shiki 0.14.3</a> の CLI を用意し、プロジェクトのルートで依存関係を追加します。ライブラリの実行に Python は不要です。</p>
-<pre>shiki add sushiki --git https://github.com/ks250206/sushiki.git --tag v0.7.0
+<pre>shiki add sushiki --git https://github.com/ks250206/sushiki.git --tag v0.8.0
 shiki lock</pre>
 <p>次のコードを <code>src/main.shiki</code> に保存し、<code>shiki run</code> で実行します。両辺を展開して比較し、最後に別の方法で等式を再検査します。</p>
 <pre>@@EXAMPLE@@</pre>
@@ -165,6 +168,8 @@ shiki lock</pre>
 <tr><td>real_roots(f)</td><td>s.isolate(f, "x")　分離区間と重複度</td></tr>
 <tr><td>series(f, x, 0, 6)</td><td>s.series(f, "x", 0, 5)　指定次数を含む</td></tr>
 <tr><td>gcd(f,g), lcm(f,g)</td><td>s.poly_gcd(f,g,"x"), s.poly_lcm(f,g,"x")</td></tr>
+<tr><td>solveset(sin(2*x)-1/2,x,domain=S.Reals)</td><td>s.solve_periodic(s.sin(2*x),s.parse("1/2").unwrap(),"x")</td></tr>
+<tr><td>nonlinsolve(fs,xs)</td><td>s.solve_polys(fs,xs)　代入消去などで列挙可能な実数解</td></tr>
 <tr><td>nonlinsolve([f,g],[x,y])</td><td>s.solve_system(f,g,"x","y")　実数の有限解</td></tr>
 <tr><td>integrate(f,(x,0,2))</td><td>s.definite(f,"x",0,2)</td></tr>
 <tr><td>expand_complex(z)</td><td>s.complex_parts(z)　実部と虚部</td></tr>
@@ -172,7 +177,7 @@ shiki lock</pre>
 <tr><td>solveset(f, x, domain=S.Complexes)</td><td>s.solve_complex(f,"x")　一次・二次式</td></tr>
 <tr><td>gamma(x), erf(x), erfc(x)</td><td>s.gamma(x), s.erf(x), s.erfc(x)</td></tr>
 <tr><td>dsolve(eq, ics=...)</td><td>s.ode_second(ivp,f,"x")　定数係数の二階初期値問題</td></tr>
-<tr><td>A.eigenvects()</td><td>s.eigenvectors(a)　有理固有値</td></tr>
+<tr><td>A.eigenvects()</td><td>s.eigenvectors(a)　有理数・実二次無理数</td></tr>
 <tr><td>A.diagonalize()</td><td>s.diagonalize(a)</td></tr>
 <tr><td>A.LUdecomposition()</td><td>s.lu(a)　置換行列も返す</td></tr>
 <tr><td>A.rref()</td><td>s.rref(a)　有理数行列</td></tr></tbody></table>
@@ -183,7 +188,50 @@ assert f == s.parse("3*x^2*y/2+2").unwrap()</pre>
 <p>LaTeX 入力は英字1文字の変数、暗黙の積、整数べき、<code>\frac</code>、<code>\sqrt</code>、<code>\sin(x)</code> などの基本関数に対応します。複数桁や負の指数は波括弧で囲み、関数の引数には括弧を付けます。数式の区切り記号・マクロ・文書全体は扱いません。</p>
 <p>「グラフを描く」で <code>sin(x)</code> や <code>x^3-3*x</code> を入力すると、指定範囲の401点を浮動小数点で近似評価します。点の間にある根や不連続性を見落とす場合があります。証明ではこの近似値を使いません。</p>
 <a class="try" href="#play" data-op="latex">LaTeX 入力を試す ↑</a>　<a class="try" href="#play" data-op="plot">グラフを描く ↑</a></section>
-<section id="v07"><div class="eyebrow">NEW &nbsp; v0.7</div><h2>複数の条件から結論を証明する</h2>
+<section id="v08"><div class="eyebrow">NEW &nbsp; v0.8</div><h2>初等関数の証明と周期解</h2>
+<h3 id="smooth">合成関数の導関数と原始関数を検査する</h3>
+<div data-tex="\frac{d}{dx}\sin(x^2)=2x\cos(x^2)"></div>
+<p>外側の sin を微分すると cos が残り、内側の x² を微分すると 2x が掛かります。候補から 2x を消すと、x = 0 で両辺が異なることを確かめられます。</p>
+<pre>let f = s.parse("sin(x^2)").unwrap()
+let d = s.parse("2*x*cos(x^2)").unwrap()
+assert s.prove_derivative(f,d,"x").verdict == s.Verdict.Proved
+assert s.prove_primitive(d,f+s.int(3),"x").verdict == s.Verdict.Proved
+let wrong = s.parse("cos(x^2)").unwrap()
+assert s.prove_derivative(f,wrong,"x").verdict == s.Verdict.Disproved</pre>
+<p>sin、cos、exp、sinh、cosh、和と積、非負の整数乗、非零の有理定数による除算に対応します。再検査では積と合成関数の微分規則を適用し、関数を記号に置き換えて差を整理します。cos² = 1 − sin² と cosh² = 1 + sinh² も使います。式が一致しない場合、厳密な反例が得られなければ Unknown を返します。ln や変数を含む分母にはこの規則を使いません。定積分の検査は多項式に限ります。</p>
+<a class="try" href="#play" data-op="derivative" data-lhs="sin(x^2)" data-rhs="2*x*cos(x^2)">合成関数を検査する ↑</a>
+<h3 id="periodic">三角関数の解をすべて表す</h3>
+<div data-tex="\sin(2x)=\tfrac12\quad\Longrightarrow\quad x=\bigl(\tfrac{1}{12}+n\bigr)\pi\ \text{or}\ \bigl(\tfrac{5}{12}+n\bigr)\pi,\quad n\in\mathbb{Z}"></div>
+<pre>let lhs = s.parse("sin(2*x)").unwrap()
+let rhs = s.parse("1/2").unwrap()
+let p = s.solve_periodic(lhs,rhs,"x").unwrap()
+let families = s.periodic_terms(p,"n")
+assert families.len() == 2
+assert families[0] == s.parse("(1/12+n)*pi()").unwrap()</pre>
+<p>各解は shift + (offset + n × period)π です。offsets は一周期内の値で、空なら実数解なしです。引数は a*x + b*pi() + c（a、b、c は有理数、a ≠ 0）とします。右辺は 0、±1、sin・cos では ±1/2 も指定できます。一般の逆三角関数は未対応です。</p>
+<a class="try" href="#play" data-op="periodic">周期解を試す ↑</a>
+<h3 id="polys">3変数の連立方程式を解く</h3>
+<p>すべての項を左辺に移し、式ごとに改行します。z² = 9 から z は 3 と −3 の2通りです。残りの式にそれぞれ代入すると、解は (1,2,3) と (4,5,−3) になります。</p>
+<pre>let fs = [s.parse("x+y+z-6").unwrap(),s.parse("y-x-1").unwrap(),s.parse("z^2-9").unwrap()]
+let rows = s.solve_polys(fs,["x","y","z"]).unwrap()
+assert rows.len() == 2
+assert rows.contains([s.int(1),s.int(2),s.int(3)])</pre>
+<p>解の列は指定した変数の順です。最大8変数・16式、入力の全次数は各式16までです。非零の定数係数を使える変数を消去し、残った少数変数の式や独立した一変数方程式を解きます。独立した系の直積は256組までです。無数解や消去できない系はエラーになります。</p>
+<a class="try" href="#play" data-op="polys">3変数の例を試す ↑</a>
+<h3 id="eigenpair">平方根を含む固有対を検査する</h3>
+<div data-tex="\begin{pmatrix}0&amp;2\\1&amp;0\end{pmatrix}\binom{\sqrt2}{1}=\sqrt2\binom{\sqrt2}{1}"></div>
+<pre>let a = [[s.int(0),s.int(2)],[s.int(1),s.int(0)]]
+let r = s.sqrt(s.int(2))
+let v = [r,s.int(1)]
+assert s.verify_eigenpair(a,r,v).unwrap()
+let g = s.eigenpair_goal(a,r,v)
+let p = s.prove_eigenpair(a,r,v)
+assert p.verdict == s.Verdict.Proved
+assert s.verify(g,s.load_proof(s.save_proof(p).unwrap()).unwrap()) == s.Status.Valid
+assert s.diagonalize(a).is_ok()</pre>
+<p>Playground では <code>sqrt(2); sqrt(2),1</code> のように固有値と成分を区切ります。零ベクトルを除外し、Av = λv を厳密に検査します。固有ベクトルの計算は有理数行列で、各固有値ごとに一つの平方根を使った a + b√d の形を扱います。重複度や実固有値をすべて求められない場合、複素固有値、一般の代数的固有値は未対応です。</p>
+<a class="try" href="#play" data-op="eigenpair">固有対を検査する ↑</a>　<a class="try" href="#play" data-op="diagonalize" data-lhs="0,2;1,0">対角化を試す ↑</a></section>
+<section id="v07"><div class="eyebrow"> &nbsp; v0.7</div><h2>複数の条件から結論を証明する</h2>
 <p>0 &lt; x &lt; 1 なら x² &lt; x です。区間を広げて x = 1 を含めると、そこで等号になり反例が見つかります。前提と結論は別の欄に入力します。</p>
 <pre>let g = s.implication_goal("x&gt;0 &amp; x&lt;1","x^2&lt;x","x",s.Given.Real)
 let p = s.prove(g,0).unwrap()
@@ -250,7 +298,7 @@ assert s.entails(a,s.parse_logic("q").unwrap()).unwrap()
 let p = s.prove_logic("q &amp; (p -&gt; q)","p")
 assert p.verdict == s.Verdict.Disproved
 assert p.steps[2].contains("p=false, q=true")</pre>
-<p>強い順に否定 <code>!</code>、論理積 <code>&amp;</code>、論理和 <code>|</code>、含意 <code>-&gt;</code>（右結合）、同値 <code>&lt;-&gt;</code> です。真理値表では 1 が真、0 が偽です。前提が常に偽の場合は含意が成立し、その理由を記録します。命題変数は合計32個、表は最大256行です。式ごとに2,048文字、128トークン、解析の深さ32までです。量化子は未対応です。数学の比較には「条件から結論を証明」を使ってください。</p>
+<p>強い順に否定 <code>!</code>、論理積 <code>&amp;</code>、論理和 <code>|</code>、含意 <code>-&gt;</code>（右結合）、同値 <code>&lt;-&gt;</code> です。真理値表では 1 が真、0 が偽です。前提が常に偽の場合は含意が成立し、その理由を記録します。命題変数は合計32個、表は最大256行です。式ごとに2,048文字、128トークン、解析の深さ32までです。量化子は未対応です。Playground の「命題の証明」では、前提と結論が x の比較式なら実数全体で含意を検査します。整数などの仮定を指定する場合は「条件から結論を証明」を使ってください。</p>
 <a class="try" href="#play" data-op="logic">命題を証明する ↑</a>　<a class="try" href="#play" data-op="truth">真理値表を作る ↑</a></section>
 <section id="v05"><div class="eyebrow"> &nbsp; v0.5</div><h2>複素数・特殊関数・微分方程式</h2>
 <h3 id="complex">虚数単位 I を含む式を計算する</h3>
@@ -395,7 +443,7 @@ let lu = s.lu(a).unwrap()
 assert s.matmul(lu.permutation,a).unwrap() == s.matmul(lu.lower,lu.upper).unwrap()
 let d = s.diagonalize(a).unwrap()
 assert s.matmul(a,d.vectors).unwrap() == s.matmul(d.vectors,d.diagonal).unwrap()</pre>
-<p>有理数の正方行列の LU 分解は PA = LU の順です。固有値をすべて有理数で列挙できる場合、<code>eigenvectors</code> は各固有値と代数的重複度、固有空間の基底を返します。<code>diagonalize</code> は固有ベクトルを列に並べた P と対角行列 D を返します。基底が足りなければエラーになります。</p>
+<p>有理数の正方行列の LU 分解は PA = LU の順です。対応する実固有値を有理数や実二次無理数で列挙できる場合、<code>eigenvectors</code> は各固有値と代数的重複度、固有空間の基底を返します。<code>diagonalize</code> は固有ベクトルを列に並べた P と対角行列 D を返します。基底が足りなければエラーになります。</p>
 <a class="try" href="#play" data-op="lu">行交換を含む LU 分解 ↑</a>　<a class="try" href="#play" data-op="diagonalize">対角化を試す ↑</a></section>
 <section id="proof"><div class="eyebrow">04 &nbsp; PROOFS</div><h2>証明と反例</h2>
 <p>実数 x に対して √(x²) は |x| です。x が負のときは x と一致しません。非負の仮定を付けて二つの結果を比較します。</p>
@@ -485,6 +533,8 @@ assert s.prove_sum(f, sum, "n").verdict == s.Verdict.Proved</pre>
 <section id="limits"><div class="eyebrow">06 &nbsp; VERIFICATION</div><h2>制限と検証</h2>
 <p>標準の入力上限は 8,192 文字・640 トークン・深さ 40・指数の絶対値 1,024 です。<code>parse_with</code> で設定できます。安全上の上限は 65,536 文字、896 トークン、深さ 64、指数の絶対値 1,024、各トークン 128 文字です。0⁰ は 1 とします。</p>
 <p>多項式は全次数 4,096、2,048 項、積の一段で 65,536 組までです。Sturm 列は 32 次までで、近接根の分離に深さ制限があります。行列は次元の一律制限を外し、消去法は行数×列数×小さい方の次元を 200 万まで、特性多項式は次元の 4 乗を 200 万までとします。厳密数には Shiki 本体のサイズ上限もあります。</p>
+<h3>v0.7 からの移行</h3>
+<p>証明記録は sushiki/2 を維持します。規則 smooth、eigenpair を追加しました。Goal の直接構築では末尾の <code>..</code> で eigen を省略できます。実数の有限解を返す solve と周期解を返す solve_periodic は戻り値が異なります。</p>
 <h3>v0.6 からの移行</h3>
 <p>証明記録は sushiki/2 のままです。新しい規則は regions、implies、sat です。旧版の order も検査できます。Edge の網羅的な分岐には Algebraic を追加してください。端点は parse_set や求解 API で構築してください。</p>
 <h3>v0.5 からの移行</h3>
@@ -500,7 +550,7 @@ assert s.prove_sum(f, sum, "n").verdict == s.Verdict.Proved</pre>
 <h3>Shiki の形式検証が保証する範囲</h3>
 <p><code>shiki prove</code> で13関数の契約を検証しています。<code>linear_bounds.shiki</code> の次数加算・証明手順の参照先・除算で商の項を置く次数・偏微分時の指数の更新・二階微分方程式の特解の次数範囲・区間の結合・整数の上限・分岐添字の条件は <code>--trust checked</code> で再検査します。<code>bounds.shiki</code> の格子点数・座標と、<code>coefficient_laws.shiki</code> の係数計算3個は Z3 を信頼する設定です。</p>
 <p>微分・原始関数の係数では分子の絶対値と正の分母が 10,000 以下、除算の最高次係数ではそれぞれ 1,000 以下のとき、整数の組で分母の正値性と係数の関係を検証した関数を使います。範囲外は <code>std.exact.Rational</code> で厳密に計算します。この経路、係数列への変換、検査器全体、実行環境は形式検証の対象外です。</p>
-<p><a href="https://github.com/ks250206/sushiki/actions">CI の記録</a> には akashi による 1,000 試行、SymPy との 1,000 件の比較、ガイドのコード例、4 実行環境の比較が含まれます。<a href="https://github.com/ks250206/sushiki#検証">再現手順</a></p>
+<p><a href="https://github.com/ks250206/sushiki/actions">CI の記録</a> には akashi による 1,000 試行、SymPy との 1,200 件の比較、ガイドのコード例、4 実行環境の比較が含まれます。<a href="https://github.com/ks250206/sushiki#検証">再現手順</a></p>
 </section>
-<footer>sushiki v0.7.0　·　MIT　·　<a href="https://github.com/ks250206/sushiki/issues">不具合を報告</a>　·　<a href="#top">上へ ↑</a></footer>
+<footer>sushiki v0.8.0　·　MIT　·　<a href="https://github.com/ks250206/sushiki/issues">不具合を報告</a>　·　<a href="#top">上へ ↑</a></footer>
 </article></div></main></body></html>

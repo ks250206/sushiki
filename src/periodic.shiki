@@ -1,0 +1,84 @@
+import expr
+import expr.{Expr, q, int, add, mul, call}
+import std.exact.{Rational}
+import poly
+import context
+
+// x = shift + (offset + n*period)*pi for any offset in offsets and n in Z.
+pub struct Periodic {
+  pub shift: Rational,
+  pub offsets: Array[Rational],
+  pub period: Rational,
+}
+fn angles(f: String, c: Rational) -> Result[(Array[Rational], Rational), String] {
+  let half = q(1) / q(2)
+  if f == "tan" {
+    if c == q(0) || c.abs() == q(1) {
+      return Ok(([c / q(4)], q(1)))
+    }
+    return Err("expected 0 or ±1 for tangent")
+  }
+  if f != "sin" && f != "cos" {
+    return Err("expected sin, cos or tan")
+  }
+  if c.abs() > q(1) {
+    return Ok(([], q(2)))
+  }
+  if c == q(0) {
+    return Ok(([if f == "sin" { q(0) } else { half }], q(1)))
+  }
+  let mut a = if c.abs() == q(1) { half } else if c.abs() == half { q(1) / q(6) } else {
+    return Err("expected 0, ±1/2 or ±1")
+  }
+  if c < q(0) { a = -a }
+  if f == "cos" { a = half - a }
+  let b = if f == "sin" { q(1) - a } else { -a }
+  Ok(([a, b], q(2)))
+}
+fn phase(e: Expr, x: String) -> Result[Expr, String] {
+  match e {
+    Expr.Var(v) if v == x => Ok(Expr.Var("X")),
+    Expr.Num(_) => Ok(e),
+    Expr.Call("pi", Expr.Num(c)) if c == q(0) => Ok(Expr.Var("P")),
+    Expr.Sum(a, b) => Ok(add(phase(a, x)?, phase(b, x)?)),
+    Expr.Mul(a, b) => Ok(mul(phase(a, x)?, phase(b, x)?)),
+    Expr.Div(a, Expr.Num(c)) if c != q(0) => Ok(expr.div(phase(a, x)?, Expr.Num(c))),
+    _ => Err("expected a*x + b*pi() + c"),
+  }
+}
+pub fn solve_periodic(lhs: Expr, rhs: Expr, x: String) -> Result[Periodic, String] {
+  let (f, t) = match lhs { Expr.Call(name, arg) => (name, arg), _ => return Err("expected a trigonometric call") }
+  let v = match rhs { Expr.Num(c) => c, _ => return Err("expected a rational RHS") }
+  let (alpha, step) = angles(f, v)?
+  let mut a = q(0)
+  let mut b = q(0)
+  let mut c = q(0)
+  for term in poly.poly(phase(t, x)?)? {
+    if term.degree == 0 { c = term.c }
+    else if term.degree != 1 {
+      return Err("nonlinear phase")
+    }
+    else if term.powers[0].0 == "X" { a = term.c }
+    else { b = term.c }
+  }
+  if x == "" || a == q(0) {
+    return Err("constant phase")
+  }
+  let period = step / a.abs()
+  let mut offsets: Array[Rational] = []
+  for angle in alpha {
+    let u = (angle - b) / a
+    let r = u + period * context.ceil(-u / period)
+    if !offsets.contains(r) { offsets = offsets.push(r) }
+  }
+  if offsets.len() == 2 && offsets[0] > offsets[1] { offsets = [offsets[1], offsets[0]] }
+  Ok(Periodic { shift: -c / a, offsets, period })
+}
+pub fn periodic_terms(s: Periodic, n: String) -> Array[Expr] {
+  let mut out: Array[Expr] = []
+  for r in s.offsets {
+    let angle = add(Expr.Num(r), mul(Expr.Num(s.period), Expr.Var(n)))
+    out = out.push(add(Expr.Num(s.shift), mul(angle, call("pi", int(0)))))
+  }
+  out
+}

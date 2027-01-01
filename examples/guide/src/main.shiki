@@ -82,4 +82,17 @@ fn main() effects { Console } {
     assert pr.verdict == s.Verdict.Proved
     assert s.verify(task, s.load_proof(s.save_proof(pr).unwrap()).unwrap()) == s.Status.Valid
   }
+  let trig = s.solve_periodic(s.sin(x), s.int(0), "x").unwrap()
+  println(s.show(s.periodic_terms(trig, "n")[0]))
+  let family = s.solve_polys([s.parse("x+y+z-6").unwrap(), s.parse("y-x-1").unwrap(), s.parse("z^2-9").unwrap()], ["x", "y", "z"]).unwrap()
+  assert family.len() == 2
+  let matrix = [[s.int(0), s.int(2)], [s.int(1), s.int(0)]]
+  let spaces = s.eigenvectors(matrix).unwrap()
+  let pair = s.eigenpair_goal(matrix, spaces[1].value, spaces[1].basis[0])
+  let slope = s.Goal { kind: "derivative", variable: "x", lhs: s.sin(x), rhs: s.cos(x), .. }
+  for example in [pair, slope] {
+    let record = s.prove(example, 0).unwrap()
+    assert record.verdict == s.Verdict.Proved
+    assert s.verify(example, s.load_proof(s.save_proof(record).unwrap()).unwrap()) == s.Status.Valid
+  }
 }

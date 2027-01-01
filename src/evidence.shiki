@@ -1,3 +1,4 @@
+import quadratic
 import order
 import logic
 import complex
@@ -21,6 +22,7 @@ pub enum Verdict { Proved, Disproved, Conditional, Unknown }
 pub enum Status { Valid, Invalid, Unsupported, BudgetExceeded }
 pub struct Goal {
   pub kind: String,
+  pub eigen: Option[(Array[Array[Expr]], Array[Expr])] = None,
   pub comparison: String = "",
   pub proposition: Option[(String, String)] = None,
   pub lhs: Expr,
@@ -60,6 +62,15 @@ fn tree(e: Expr) -> String {
 fn endpoint(t: Option[Rational]) -> String { match t { Some(v) => v.format(), None => "*" } }
 pub fn target(g: Goal) -> String {
   let mut key = field(g.kind) + field(g.variable) + field(g.start.to_string()) + tree(g.lhs) + tree(g.rhs)
+  if let Some((m, v)) = g.eigen {
+    key += field(m.len().to_string())
+    for row in m {
+      key += field(row.len().to_string())
+      for cell in row { key += tree(cell) }
+    }
+    key += field(v.len().to_string())
+    for cell in v { key += tree(cell) }
+  }
   if g.kind == "order" { key += field(g.comparison) }
   if let Some((a, b)) = g.proposition { key += field(a) + field(b) }
   if let Some(v) = g.ivp {
@@ -479,6 +490,9 @@ fn ode_rule(g: Goal) -> Result[Proof, String] {
   Ok(record(g, "ode", lines.push("y'' + a*y' + b*y - f = 0"), []))
 }
 pub fn apply_rule(g: Goal, rule: String, points: Array[String]) -> Result[Proof, String] {
+  if g.kind != "eigenpair" && g.eigen != None {
+    return Err("unexpected eigenpair")
+  }
   if g.kind != "ode" && g.ivp != None {
     return Err("unexpected initial conditions")
   }
@@ -530,6 +544,23 @@ pub fn apply_rule(g: Goal, rule: String, points: Array[String]) -> Result[Proof,
       return Ok(record(g, rule, lines, []))
     }
     return Ok(rejected(g, rule, lines))
+  }
+  if g.kind == "eigenpair" && rule == "eigenpair" {
+    if g.given != Given.Real || g.rhs != int(0) {
+      return Err("invalid eigenpair goal")
+    }
+    let (m, v) = g.eigen.ok_or("missing matrix or vector")?
+    let lines = ["lambda = " + show(g.lhs), "dimension = " + v.len().to_string()]
+    if quadratic.verify_eigenpair(m, g.lhs, v)? {
+      return Ok(record(g, rule, lines.push("v != 0").push("A v - lambda v = 0"), []))
+    }
+    return Ok(rejected(g, rule, lines.push("v = 0 or A v != lambda v")))
+  }
+  if rule == "smooth" {
+    if g.given != Given.Real || !["eq", "primitive", "derivative"].contains(g.kind) || g.variable == "" {
+      return Err("unsupported smooth goal")
+    }
+    return smooth_rule(g)
   }
   if ["derivative", "primitive", "division", "definite", "complex", "ode"].contains(g.kind) {
     if g.given != Given.Real || g.variable == "" || g.kind != rule {
@@ -601,7 +632,7 @@ pub fn apply_rule(g: Goal, rule: String, points: Array[String]) -> Result[Proof,
 }
 
 pub fn verify(g: Goal, p: Proof) -> Status {
-  if p.version != 2 || !["sat", "implies", "regions", "logic", "order", "identity", "trig", "absolute", "poly", "fraction", "positive", "witness", "induction", "derivative", "primitive", "division", "definite", "complex", "ode"].contains(p.rule) {
+  if p.version != 2 || !["eigenpair", "smooth", "sat", "implies", "regions", "logic", "order", "identity", "trig", "absolute", "poly", "fraction", "positive", "witness", "induction", "derivative", "primitive", "division", "definite", "complex", "ode"].contains(p.rule) {
     return Unsupported
   }
   if validate(g.given).is_err() || p.target != target(g) {
@@ -618,3 +649,100 @@ pub fn verify(g: Goal, p: Proof) -> Status {
 }
 pub fn save_proof(p: Proof) -> Result[String, String] { Json.encode(p) }
 pub fn load_proof(s: String) -> Result[Proof, String] { Json.decode(s) }
+
+// A separate structural derivative for certificate replay. Restrict the
+// language to globally smooth expressions and nonzero constant denominators.
+fn slope(e: Expr, x: String) -> Result[Expr, String] {
+  match e {
+    Expr.Num(_) => Ok(int(0)),
+    Expr.Var(v) => Ok(if v == x { int(1) } else { int(0) }),
+    Expr.Sum(a, b) => Ok(add(slope(a, x)?, slope(b, x)?)),
+    Expr.Mul(a, b) => Ok(add(mul(slope(a, x)?, b), mul(a, slope(b, x)?))),
+    Expr.Div(a, Expr.Num(b)) if b != q(0) => Ok(expr.div(slope(a, x)?, Expr.Num(b))),
+    Expr.Pow(a, n) if n >= 0 && n <= 4096 => {
+      let d = slope(a, x)?
+      if n == 0 {
+        return Ok(int(0))
+      }
+      Ok(mul(mul(int(n), expr.pow(a, n - 1)), d))
+    },
+    Expr.Call(f, a) => {
+      let d = match f {
+        "sin" => expr.cos(a), "cos" => expr.neg(expr.sin(a)), "exp" => e,
+        "sinh" => expr.cosh(a), "cosh" => expr.sinh(a),
+        _ => return Err("unsupported smooth call"),
+      }
+      Ok(mul(d, slope(a, x)?))
+    },
+    _ => Err("requires a globally smooth expression"),
+  }
+}
+// Distinct namespaces keep user variables disjoint from function atoms.
+fn smooth_symbol(e: Expr) -> Result[Expr, String] {
+  match e {
+    Expr.Num(_) => Ok(e), Expr.Var(v) => Ok(symbol("V" + v)),
+    Expr.Sum(a, b) => Ok(add(smooth_symbol(a)?, smooth_symbol(b)?)),
+    Expr.Mul(a, b) => Ok(mul(smooth_symbol(a)?, smooth_symbol(b)?)),
+    Expr.Div(a, Expr.Num(b)) if b != q(0) => Ok(expr.div(smooth_symbol(a)?, Expr.Num(b))),
+    Expr.Pow(a, n) if n >= 0 && n <= 4096 => Ok(expr.pow(smooth_symbol(a)?, n)),
+    Expr.Call(f, a) if ["sin", "cos", "exp", "sinh", "cosh"].contains(f) => {
+      let arg = poly.expand(smooth_symbol(a)?)?
+      let tag = match f { "sin" => "S", "cos" => "C", "sinh" => "H", "cosh" => "K", _ => "E" }
+      Ok(symbol(tag + tree(arg)))
+    },
+    _ => Err("unsupported smooth identity"),
+  }
+}
+fn normal_smooth(e: Expr) -> Result[Expr, String] {
+  let mut out = int(0)
+  for t in poly.poly(smooth_symbol(e)?)? {
+    let mut term = Expr.Num(t.c)
+    for (v, n) in t.powers {
+      let mut k = n
+      if let Some(key) = v.strip_prefix("C") {
+        term = mul(term, expr.pow(sub(int(1), expr.pow(symbol("S" + key), 2)), n / 2))
+        k = n % 2
+      }
+      if let Some(key) = v.strip_prefix("K") {
+        term = mul(term, expr.pow(add(int(1), expr.pow(symbol("H" + key), 2)), n / 2))
+        k = n % 2
+      }
+      term = mul(term, expr.pow(symbol(v), k))
+    }
+    out = add(out, term)
+  }
+  poly.expand(out)
+}
+fn has_call(e: Expr) -> Bool {
+  match e {
+    Expr.Call(_, _) => true, Expr.Sum(a, b) => has_call(a) || has_call(b),
+    Expr.Mul(a, b) => has_call(a) || has_call(b), Expr.Div(a, b) => has_call(a) || has_call(b),
+    Expr.Pow(a, _) => has_call(a), _ => false,
+  }
+}
+fn smooth_rule(g: Goal) -> Result[Proof, String] {
+  if !has_call(g.lhs) && !has_call(g.rhs) {
+    return Err("expected elementary function")
+  }
+  let input = if g.kind == "primitive" { g.rhs } else { g.lhs }
+  let expected = if g.kind == "primitive" { g.lhs } else { g.rhs }
+  let mut actual = input
+  let mut lines: Array[String] = []
+  if g.kind != "eq" {
+    actual = slope(input, g.variable)?
+    lines = lines.push("d/d" + g.variable + " (" + show(input) + ") = " + show(actual))
+  }
+  let delta = sub(actual, expected)
+  if normal_smooth(delta)? == int(0) {
+    return Ok(record(g, "smooth", lines.push("smooth polynomial residual = 0"), []))
+  }
+  // Nonzero formal residuals alone never establish a counterexample.
+  let mut bindings: Array[(String, Expr)] = []
+  for v in variables(delta) { bindings = bindings.push((v, int(0))) }
+  if let Expr.Num(q0) = expr.substitute(delta, bindings) {
+    if q0 != q(0) {
+      return Ok(rejected(g, "smooth", lines.push("residual at origin = " + q0.format())))
+    }
+  }
+  Err("inconclusive smooth identity")
+}

@@ -1,3 +1,4 @@
+import quadratic
 import expr
 import expr.{Expr, int, add, sub, mul, neg, div, pow, sqrt}
 import poly.{simplify}
@@ -326,7 +327,11 @@ pub fn eigenvectors(a: Array[Array[Expr]]) -> Result[Array[Eigenspace], String] 
     if seen.contains(v) { continue }
     seen = seen.push(v)
     if !rational([[v]]) {
-      return Err("requires rational eigenvalues")
+      let basis = quadratic.kernel(a, v)?
+      let mut multiplicity = 0
+      for w in values { if w == v { multiplicity += 1 } }
+      out = out.push(Eigenspace { value: v, multiplicity, basis })
+      continue
     }
     let mut count = 0
     for w in values { if w == v { count += 1 } }

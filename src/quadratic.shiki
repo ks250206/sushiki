@@ -1,0 +1,150 @@
+import expr.{Expr, q, int, add, mul, sqrt}
+import std.exact.{Rational}
+
+// Arithmetic in Q[sqrt(d)] with a single positive nonsquare d per solve.
+struct Pair { a: Rational, b: Rational }
+fn real(t: Rational) -> Pair { Pair { a: t, b: q(0) } }
+fn minus(x: Pair, y: Pair) -> Pair { Pair { a: x.a - y.a, b: x.b - y.b } }
+fn times(x: Pair, y: Pair, d: Rational) -> Pair {
+  Pair { a: x.a * y.a + d * x.b * y.b, b: x.a * y.b + x.b * y.a }
+}
+fn inverse(x: Pair, d: Rational) -> Result[Pair, String] {
+  let norm = x.a * x.a - d * x.b * x.b
+  if norm == q(0) {
+    return Err("zero quadratic norm")
+  }
+  Ok(Pair { a: x.a / norm, b: -x.b / norm })
+}
+fn radical(e: Expr) -> Rational {
+  match e {
+    Expr.Call("sqrt", Expr.Num(r)) => r,
+    Expr.Sum(a, b) => first(a, b),
+    Expr.Mul(a, b) => first(a, b),
+    Expr.Div(a, b) => first(a, b),
+    _ => q(0),
+  }
+}
+fn first(a: Expr, b: Expr) -> Rational {
+  let r = radical(a)
+  if r != q(0) { r } else { radical(b) }
+}
+fn pair(e: Expr, d: Rational) -> Result[Pair, String] {
+  match e {
+    Expr.Num(v) => Ok(real(v)),
+    Expr.Call("sqrt", Expr.Num(r)) if r > q(0) && d > q(0) => {
+      if let Expr.Num(k) = sqrt(Expr.Num(r / d)) {
+        return Ok(Pair { a: q(0), b: k })
+      }
+      Err("mixed radical fields")
+    },
+    Expr.Sum(a, b) => {
+      let v = pair(a, d)?
+      let w = pair(b, d)?
+      Ok(Pair { a: v.a + w.a, b: v.b + w.b })
+    },
+    Expr.Mul(a, b) => Ok(times(pair(a, d)?, pair(b, d)?, d)),
+    Expr.Div(a, b) => Ok(times(pair(a, d)?, inverse(pair(b, d)?, d)?, d)),
+    _ => Err("expected elements of one real quadratic field"),
+  }
+}
+fn as_expr(v: Pair, d: Rational) -> Expr {
+  if v.b == q(0) {
+    return Expr.Num(v.a)
+  }
+  let r = sqrt(Expr.Num(v.b * v.b * d))
+  add(Expr.Num(v.a), if v.b > q(0) { r } else { mul(int(-1), r) })
+}
+pub fn verify_eigenpair(a: Array[Array[Expr]], lambda: Expr, v: Array[Expr]) -> Result[Bool, String] {
+  let n = a.len()
+  if n == 0 || n != v.len() || n > 1024 {
+    return Err("eigenpair shape")
+  }
+  let mut d = radical(lambda)
+  if d == q(0) {
+    for x in v { if radical(x) > q(0) { d = radical(x)
+      break
+    }
+    }
+  }
+  if d < q(0) {
+    return Err("non-real radical")
+  }
+  if d > q(0) { if let Expr.Num(k) = sqrt(Expr.Num(d)) {
+    return Err("simplify rational square root")
+  }
+  }
+  let zero = real(q(0))
+  let mut vector: Array[Pair] = []
+  let mut nonzero = false
+  for x in v {
+    let t = pair(x, d)?
+    if t != zero { nonzero = true }
+    vector = vector.push(t)
+  }
+  if !nonzero {
+    return Ok(false)
+  }
+  let l = pair(lambda, d)?
+  for i in 0..<n {
+    if a[i].len() != n {
+      return Err("expected square matrix")
+    }
+    let mut residual = times(l, vector[i], d)
+    for j in 0..<n { residual = minus(residual, times(pair(a[i][j], d)?, vector[j], d)) }
+    if residual != zero {
+      return Ok(false)
+    }
+  }
+  Ok(true)
+}
+pub fn kernel(a: Array[Array[Expr]], lambda: Expr) -> Result[Array[Array[Expr]], String] {
+  let d = radical(lambda)
+  if d <= q(0) {
+    return Err("expected a real quadratic eigenvalue")
+  }
+  let n = a.len()
+  let l = pair(lambda, d)?
+  let zero = real(q(0))
+  let mut rows: Array[Array[Pair]] = []
+  for i in 0..<n {
+    let mut row: Array[Pair] = []
+    for cell in a[i] { row = row.push(pair(cell, d)?) }
+    row[i] = minus(row[i], l)
+    rows = rows.push(row)
+  }
+  let mut pivots: Array[Int] = []
+  for j in 0..<n {
+    let k = pivots.len()
+    let mut i = k
+    while i < n && rows[i][j] == zero { i += 1 }
+    if i == n { continue }
+    let mut pivot = rows[i]
+    rows[i] = rows[k]
+    let scale = inverse(pivot[j], d)?
+    for c in j..<n { pivot[c] = times(pivot[c], scale, d) }
+    rows[k] = pivot
+    for r in 0..<n {
+      if r == k || rows[r][j] == zero { continue }
+      let mut row = rows[r]
+      let factor = row[j]
+      for c in j..<n { row[c] = minus(row[c], times(factor, pivot[c], d)) }
+      rows[r] = row
+    }
+    pivots = pivots.push(j)
+  }
+  let mut out: Array[Array[Expr]] = []
+  for j in 0..<n {
+    if pivots.contains(j) { continue }
+    let mut v: Array[Expr] = []
+    for k in 0..<n { v = v.push(if k == j { int(1) } else { int(0) }) }
+    for k in 0..<pivots.len() { v[pivots[k]] = as_expr(minus(zero, rows[k][j]), d) }
+    if !verify_eigenpair(a, lambda, v)? {
+      return Err("invalid eigenvector")
+    }
+    out = out.push(v)
+  }
+  if out.is_empty() {
+    return Err("invalid eigenvalue")
+  }
+  Ok(out)
+}

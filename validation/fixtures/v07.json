@@ -1,0 +1,216 @@
+[
+  {
+    "inputs": [
+      "order",
+      "x^3",
+      "2",
+      "!=;x:rat"
+    ],
+    "proof": {
+      "conditions": [],
+      "names": [],
+      "points": [],
+      "refs": [
+        -1,
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8
+      ],
+      "rule": "regions",
+      "steps": [
+        "x in Q intersect (-inf, inf)",
+        "solution over R = (-inf, root(-2;0;0;1#0)) | (root(-2;0;0;1#0), inf)",
+        "undefined in bounds = {}",
+        "counterexamples = Q intersect {root(-2;0;0;1#0)}",
+        "+ (root(-2;0;0;1#0), inf)",
+        "0 {root(-2;0;0;1#0)}",
+        "- (-inf, root(-2;0;0;1#0))",
+        "excluded = {}",
+        "5/4 < root(-2;0;0;1#0) < 21/16",
+        "no admissible counterexample in Q"
+      ],
+      "target": "5:order1:x1:1^1:3V1:xN1:22:!=1:x1:*1:*5:false4:true0:",
+      "values": [],
+      "verdict": {
+        "Proved": []
+      },
+      "version": 2
+    }
+  },
+  {
+    "inputs": [
+      "implies",
+      "x>0 & x<1",
+      "x^2<x",
+      "real"
+    ],
+    "proof": {
+      "conditions": [],
+      "names": [],
+      "points": [],
+      "refs": [
+        -1,
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19,
+        20,
+        21,
+        22,
+        23,
+        24
+      ],
+      "rule": "implies",
+      "steps": [
+        "x in R intersect (-inf, inf)",
+        "solution over R = (-inf, inf)",
+        "undefined in bounds = {}",
+        "counterexamples = R intersect {}",
+        "x>0",
+        "+ (0, inf)",
+        "0 {0}",
+        "- (-inf, 0)",
+        "excluded = {}",
+        "holds = (0, inf)",
+        "x<1",
+        "+ (1, inf)",
+        "0 {1}",
+        "- (-inf, 1)",
+        "excluded = {}",
+        "holds = (-inf, 1)",
+        "& = (0, 1)",
+        "! = (-inf, 0] | [1, inf)",
+        "x^2<x",
+        "+ (-inf, 0) | (1, inf)",
+        "0 {0} | {1}",
+        "- (0, 1)",
+        "excluded = {}",
+        "holds = (0, 1)",
+        "| = (-inf, inf)",
+        "no admissible counterexample in R"
+      ],
+      "target": "7:implies1:x1:1N1:0N1:09:x>0 & x<15:x^2<x",
+      "values": [],
+      "verdict": {
+        "Proved": []
+      },
+      "version": 2
+    }
+  },
+  {
+    "inputs": [
+      "logic",
+      "a&b&c&d&e&f&g&h&i",
+      "a",
+      "real"
+    ],
+    "proof": {
+      "conditions": [],
+      "names": [],
+      "points": [
+        "0",
+        "-",
+        "-"
+      ],
+      "refs": [
+        -1,
+        0
+      ],
+      "rule": "sat",
+      "steps": [
+        "SAT variables = 9",
+        "closed branches = 2"
+      ],
+      "target": "5:logic1:n1:1N1:0N1:017:a&b&c&d&e&f&g&h&i1:a",
+      "values": [],
+      "verdict": {
+        "Proved": []
+      },
+      "version": 2
+    }
+  },
+  {
+    "inputs": [
+      "implies",
+      "x>0",
+      "x>1",
+      "real"
+    ],
+    "proof": {
+      "conditions": [],
+      "names": [],
+      "points": [],
+      "refs": [
+        -1,
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17
+      ],
+      "rule": "implies",
+      "steps": [
+        "x in R intersect (-inf, inf)",
+        "solution over R = (-inf, 0] | (1, inf)",
+        "undefined in bounds = {}",
+        "counterexamples = R intersect (0, 1]",
+        "x>0",
+        "+ (0, inf)",
+        "0 {0}",
+        "- (-inf, 0)",
+        "excluded = {}",
+        "holds = (0, inf)",
+        "! = (-inf, 0]",
+        "x>1",
+        "+ (1, inf)",
+        "0 {1}",
+        "- (-inf, 1)",
+        "excluded = {}",
+        "holds = (1, inf)",
+        "| = (-inf, 0] | (1, inf)",
+        "counterexample: x=1/2"
+      ],
+      "target": "7:implies1:x1:1N1:0N1:03:x>03:x>1",
+      "values": [],
+      "verdict": {
+        "Disproved": []
+      },
+      "version": 2
+    }
+  }
+]

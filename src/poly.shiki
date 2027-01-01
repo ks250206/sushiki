@@ -603,3 +603,125 @@ pub fn solve_system(f: Expr, g: Expr, x: String, y: String) -> Result[Array[(Exp
   }
   Err("unsupported or non-isolated system")
 }
+
+// Eliminate only pivots with nonzero rational coefficient, so the lift
+// from every reduced solution is unique and no singular branch is dropped.
+fn eliminate(fs: Array[Expr], xs: Array[String]) -> Result[Array[Array[Expr]], String] {
+  let mut equations: Array[Expr] = []
+  for f in fs {
+    let a = expand(f)?
+    if let Expr.Num(v) = a {
+      if v != q(0) {
+        return Ok([])
+      }
+    } else { equations = equations.push(a) }
+  }
+  if equations.len() < xs.len() {
+    return Err("underdetermined or dependent system")
+  }
+  if xs.len() == 1 {
+    let mut p = [q(0)]
+    for a in equations { p = common(p, coefficients(a, xs[0])?) }
+    if p.len() == 1 {
+      return Ok([])
+    }
+    let mut rows: Array[Array[Expr]] = []
+    for r in solve(from_coeff(p, xs[0]), xs[0])? { rows = rows.push([r]) }
+    return Ok(rows)
+  }
+  for i in 0..<equations.len() {
+    for k in 0..<xs.len() {
+      let x = xs[k]
+      if let Ok(rhs) = isolate_variable(equations[i], x) {
+        let mut names: Array[String] = []
+        for j in 0..<xs.len() { if j != k { names = names.push(xs[j]) } }
+        let mut reduced: Array[Expr] = []
+        for j in 0..<equations.len() {
+          if j != i { reduced = reduced.push(expand(expr.subs(equations[j], x, rhs))?) }
+        }
+        let mut out: Array[Array[Expr]] = []
+        for row in eliminate(reduced, names)? {
+          let mut bindings: Array[(String, Expr)] = []
+          for j in 0..<names.len() { bindings = bindings.push((names[j], row[j])) }
+          let v = simplify(expr.substitute(rhs, bindings))
+          let mut lifted: Array[Expr] = []
+          for j in 0..<xs.len() {
+            if j == k { lifted = lifted.push(v) }
+            else if j < k { lifted = lifted.push(row[j]) } else { lifted = lifted.push(row[j - 1]) }
+          }
+          out = out.push(lifted)
+        }
+        return Ok(out)
+      }
+    }
+  }
+  if xs.len() == 2 && equations.len() == 2 {
+    let mut out: Array[Array[Expr]] = []
+    for (a, b) in solve_system(equations[0], equations[1], xs[0], xs[1])? { out = out.push([a, b]) }
+    return Ok(out)
+  }
+  // Split disconnected univariate equations without a linear pivot.
+  for i in 0..<xs.len() {
+    let x = xs[i]
+    let mut own: Array[Expr] = []
+    let mut rest: Array[Expr] = []
+    for a in equations {
+      if expr.depends(a, x) { own = own.push(a) } else { rest = rest.push(a) }
+    }
+    if own.is_empty() { continue }
+    let mut names: Array[String] = []
+    let mut disjoint = true
+    for y in xs {
+      if y == x { continue }
+      names = names.push(y)
+      for a in own { if expr.depends(a, y) { disjoint = false } }
+    }
+    if !disjoint { continue }
+    let values = eliminate(own, [x])?
+    if values.is_empty() {
+      return Ok([])
+    }
+    let rows = eliminate(rest, names)?
+    if values.len() * rows.len() > 256 {
+      return Err("solution count budget")
+    }
+    let mut out: Array[Array[Expr]] = []
+    for value in values {
+      for row in rows {
+        let mut lifted: Array[Expr] = []
+        for j in 0..<xs.len() {
+          if j == i { lifted = lifted.push(value[0]) }
+          else if j < i { lifted = lifted.push(row[j]) }
+          else { lifted = lifted.push(row[j - 1]) }
+        }
+        out = out.push(lifted)
+      }
+    }
+    return Ok(out)
+  }
+  Err("no constant pivot or independent equation")
+}
+pub fn solve_polys(fs: Array[Expr], xs: Array[String]) -> Result[Array[Array[Expr]], String] {
+  if xs.is_empty() || xs.len() > 8 || fs.is_empty() || fs.len() > 16 {
+    return Err("system size budget")
+  }
+  let mut seen: Array[String] = []
+  for x in xs {
+    if x == "" || seen.contains(x) {
+      return Err("expected distinct variables")
+    }
+    seen = seen.push(x)
+  }
+  for f in fs {
+    for t in poly(f)? {
+      if t.degree > 16 {
+        return Err("system degree budget")
+      }
+      for (v, n) in t.powers { if !xs.contains(v) {
+        return Err("unexpected variable")
+      }
+      }
+    }
+  }
+  eliminate(fs, xs)
+}

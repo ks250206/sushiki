@@ -64,6 +64,13 @@ fn equation(g: s.Goal) -> String {
     },
     "sum" => "\\sum_{n=" + g.start.to_string() + "}^{N} (" + a + ") \\stackrel{?}{=} " + s.latex(s.subs(g.rhs, "n", s.symbol("N"))),
     "division" => a + " \\stackrel{?}{=} (" + s.latex(g.divisor.unwrap()) + ")(" + b + ") + " + s.latex(g.remainder.unwrap()),
+    "eigenpair" => {
+      let (m, v) = g.eigen.unwrap()
+      let mut column: Array[Array[s.Expr]] = []
+      for y in v { column = column.push([y]) }
+      let vec = matrix_text(column).1
+      matrix_text(m).1 + vec + "\\stackrel{?}{=}(" + a + ")" + vec
+    },
     "implies" => {
       let (l, r) = g.proposition.unwrap()
       "(" + logic_tex(l) + ") \\Longrightarrow (" + logic_tex(r) + ")"
@@ -133,7 +140,7 @@ fn replay(g: s.Goal, data: String, polynomial: Bool) -> Result[String, String] {
 }
 
 fn display(e: s.Expr) -> String { s.show(e) + "\n" + s.latex(e) }
-fn matrix(mode: String, raw: String) -> Result[String, String] {
+fn read_matrix(raw: String) -> Result[Array[Array[s.Expr]], String] {
   let mut m: Array[Array[s.Expr]] = []
   for line in raw.replace(";", "\n").split("\n") {
     if line.trim() == "" { continue }
@@ -141,6 +148,10 @@ fn matrix(mode: String, raw: String) -> Result[String, String] {
     for cell in line.split(",") { row = row.push(s.parse(cell)?) }
     m = m.push(row)
   }
+  Ok(m)
+}
+fn matrix(mode: String, raw: String) -> Result[String, String] {
+  let m = read_matrix(raw)?
   if mode == "det" {
     return Ok(display(s.det(m)?))
   }
@@ -191,6 +202,31 @@ fn compute(mode: String, left: String, right: String, raw: String, data: String)
   if mode == "latex" {
     return Ok(display(s.parse_latex(left)?))
   }
+  if mode == "eigenpair" {
+    let (value, vector) = right.split_once(";").ok_or("固有値とベクトルを ; で区切ってください")?
+    let mut v: Array[s.Expr] = []
+    for cell in vector.split(",") { v = v.push(s.parse(cell.trim())?) }
+    return replay(s.eigenpair_goal(read_matrix(left)?, s.parse(value.trim())?, v), data, true)
+  }
+  if mode == "polys" {
+    let mut names: Array[String] = []
+    let mut equations: Array[s.Expr] = []
+    for name in right.split(",") { names = names.push(name.trim()) }
+    for line in left.replace(";", "\n").split("\n") {
+      if line.trim() != "" { equations = equations.push(s.parse(line.trim())?) }
+    }
+    let rows = s.solve_polys(equations, names)?
+    if rows.is_empty() {
+      return Ok("実数解なし")
+    }
+    let mut lines: Array[String] = []
+    for row in rows {
+      let mut vals: Array[String] = []
+      for t in row { vals = vals.push(s.show(t)) }
+      lines = lines.push("(" + names.join(", ") + ") = (" + vals.join(", ") + ")")
+    }
+    return Ok(lines.join("\n"))
+  }
   if mode == "conditions" {
     return Ok(s.show_set(s.reduce_conditions(left, "x")?))
   }
@@ -198,6 +234,10 @@ fn compute(mode: String, left: String, right: String, raw: String, data: String)
     return replay(s.implication_goal(left, right, "x", assumptions(raw)?), data, false)
   }
   if mode == "logic" {
+    // A valid propositional formula (including -> and <->) takes priority.
+    if s.parse_logic(left).is_err() || s.parse_logic(right).is_err() {
+      return replay(s.implication_goal(left, right, "x", s.Given.Real), data, false)
+    }
     return replay(s.logic_goal(left, right), data, false)
   }
   if mode == "truth" {
@@ -219,6 +259,20 @@ fn compute(mode: String, left: String, right: String, raw: String, data: String)
     return Ok(s.show_set(match mode { "union" => s.set_union(u, v), "intersection" => s.intersection(u, v), _ => s.difference(u, v) }))
   }
   let a = s.parse(left)?
+  if mode == "periodic" || (mode == "solve" && (left.trim().starts_with("sin(") || left.trim().starts_with("cos(") || left.trim().starts_with("tan("))) {
+    let target = if mode == "periodic" { s.parse(right)? } else { s.int(0) }
+    let families = s.periodic_terms(s.solve_periodic(a, target, "x")?, "n")
+    if families.is_empty() {
+      return Ok("実数解なし")
+    }
+    let mut plain: Array[String] = []
+    let mut tex: Array[String] = []
+    for term in families {
+      plain = plain.push(s.show(term))
+      tex = tex.push(s.latex(term))
+    }
+    return Ok("x = " + plain.join(" または ") + "　(n は整数)\nx=" + tex.join("\\quad\\text{or}\\quad ") + ",\\quad n\\in\\mathbb{Z}")
+  }
   if mode == "inequality" {
     return Ok(s.show_set(s.solve_inequality(a, raw, s.parse(right)?, "x")?))
   }

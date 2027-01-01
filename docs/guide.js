@@ -2,6 +2,9 @@ const el = (id) => document.getElementById(id);
 const matrix = "2, 1, 0\n1, 2, 1\n0, 1, 2";
 const setOps = ["union", "intersection", "difference", "complement"];
 const examples = {
+  eigenpair: ["0, 2\n1, 0", "sqrt(2); sqrt(2), 1"],
+  polys: ["x+y+z-6\ny-x-1\nz^2-9", "x,y,z"],
+  periodic: ["sin(2*x)", "1/2"],
   conditions: ["x^3 <= 2 & x != 0"],
   implies: ["x > 0 & x < 1", "x^2 < x"],
   inequality: ["x^2", "2"],
@@ -68,6 +71,7 @@ const isProof = () =>
   [
     "prove",
     "order",
+    "eigenpair",
     "implies",
     "logic",
     "ode",
@@ -150,10 +154,11 @@ function select(op, args = examples[op]) {
     "rref",
     "charpoly",
     "lu",
+    "eigenpair",
     "eigenvectors",
     "diagonalize",
   ].includes(op);
-  left.rows = mat ? 3 : 1;
+  left.rows = mat || op === "polys" ? 3 : 1;
   el("lhs-label").textContent = mat
     ? "行列（列はカンマ、行は改行で区切る）"
     : ({
@@ -163,7 +168,9 @@ function select(op, args = examples[op]) {
         complex: "左辺（虚数単位は大文字の I）",
         csolve: "x の一次式または二次式（= 0）",
         special: "式（例　erf(x)、gamma(x)、cosh(x)）",
-        derivative: "元の多項式",
+        derivative: "元の式（多項式・初等関数）",
+        periodic: "左辺（sin・cos・tan に一次式を指定）",
+        polys: "連立方程式の左辺（右辺は 0、1行に1式）",
         definite: "被積分関数（多項式）",
         system: "1つ目の式（= 0）",
         solve: "左辺（= 0）",
@@ -172,7 +179,7 @@ function select(op, args = examples[op]) {
         lemma: "書き換える式",
         gcd: "1つ目の多項式",
         lcm: "1つ目の多項式",
-        primitive: "被積分関数（多項式）",
+        primitive: "被積分関数（多項式・初等関数）",
         divrem: "割られる多項式 f(x)",
         division: "割られる多項式 f(x)",
       }[op] ?? (isProof() ? "左辺" : "数式"));
@@ -184,6 +191,9 @@ function select(op, args = examples[op]) {
       division: "割る多項式 d(x)",
       divrem: "割る多項式 d(x)",
       derivative: "偏導関数の候補",
+      periodic: "右辺（0、±1、sin・cos は ±1/2 も可）",
+      eigenpair: "固有値 ; ベクトルの成分（カンマ区切り）",
+      polys: "変数の順序（カンマ区切り、最大8個）",
       definite: "定積分の値の候補",
       plot: "x の範囲（下限, 上限）",
       system: "2つ目の式（= 0）",
@@ -271,6 +281,22 @@ function run(data = "") {
       el("plot-solution").hidden = false;
       el("plot-solution").onclick = () => select("plot", [solution, "0, 8"]);
     }
+    if (
+      (op === "periodic" ||
+        (op === "solve" && lines[0].includes("n は整数"))) &&
+      lines[0] !== "エラー" &&
+      lines[1] &&
+      lines[1].length < 12000 &&
+      window.katex
+    ) {
+      katex.render(lines[1], math, {
+        throwOnError: false,
+        displayMode: true,
+        trust: false,
+      });
+      output.textContent = lines[0];
+      return;
+    }
     if (op === "truth" && lines[0] !== "エラー") {
       const rows = lines.map((line) => line.trim().split(/ +/));
       const widths = rows[0].map((v) => v.length);
@@ -288,6 +314,7 @@ function run(data = "") {
         "isolate",
         "solve",
         "divrem",
+        "polys",
         "system",
         "eigenvectors",
         "lu",
@@ -442,6 +469,16 @@ function showSteps(steps, formula) {
     if (tex && window.katex) typeset(li, tex);
     else
       li.textContent = step
+        .replace(
+          "smooth polynomial residual = 0",
+          "微分・恒等式の規則で整理した差は 0",
+        )
+        .replace("residual at origin = ", "全変数を 0 としたときの差　")
+        .replace("v = 0 or A v != lambda v", "零ベクトル、または Av ≠ λv")
+        .replace("A v - lambda v = 0", "Av − λv = 0")
+        .replace("v != 0", "零ベクトルではありません")
+        .replace("dimension = ", "次元　")
+        .replace("lambda = ", "固有値　")
         .replace(/^SAT variables = /, "SAT の変数数　")
         .replace(/^closed branches = /, "反例がないことを確認した分岐数　")
         .replace(/^no admissible counterexample in /, "仮定を満たす反例なし　")

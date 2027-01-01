@@ -48,18 +48,19 @@ pub fn prove(g: Goal, budget: Int) -> Result[Proof, String] {
     return Err("invalid search budget")
   }
   let rules = match g.kind {
-    "eq" => ["identity", "trig", "poly", "fraction", "absolute"],
+    "eq" => ["identity", "trig", "poly", "fraction", "absolute", "smooth"],
     "logic" => ["logic"],
     "order" => ["regions"],
     "implies" => ["implies"],
     "ge" => ["positive", "regions"],
     "sum" => ["induction"],
-    "derivative" => ["derivative"],
-    "primitive" => ["primitive"],
+    "derivative" => ["derivative", "smooth"],
+    "primitive" => ["primitive", "smooth"],
     "division" => ["division"],
     "definite" => ["definite"],
     "complex" => ["complex"],
     "ode" => ["ode"],
+    "eigenpair" => ["eigenpair"],
     _ => return Err("unknown relation"),
   }
   let mut reason = "no applicable rule"
@@ -219,3 +220,10 @@ pub fn implication_goal(a: String, b: String, x: String, h: Given) -> Goal {
   Goal { kind: "implies", lhs: int(0), rhs: int(0), variable: x, given: h, proposition: Some((a, b)), .. }
 }
 pub fn prove_implication(a: String, b: String, x: String, h: Given) -> Proof { attempt(implication_goal(a, b, x, h)) }
+
+pub fn eigenpair_goal(a: Array[Array[Expr]], lambda: Expr, v: Array[Expr]) -> Goal {
+  Goal { kind: "eigenpair", lhs: lambda, rhs: int(0), eigen: Some((a, v)), .. }
+}
+pub fn prove_eigenpair(a: Array[Array[Expr]], lambda: Expr, v: Array[Expr]) -> Proof {
+  attempt(eigenpair_goal(a, lambda, v))
+}
