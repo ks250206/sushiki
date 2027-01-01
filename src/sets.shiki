@@ -1,10 +1,13 @@
+import roots
+import roots.{RealRoot}
+import poly
 import std.exact
 import std.exact.{Rational}
 import expr.{Expr, q, sqrt}
 import linear_bounds
 
 // The finite radical endpoint represents base +/- sqrt(radicand).
-pub enum Edge { MinusInfinity, PlusInfinity, Value(Rational), Surd(Rational, Rational, Bool) }
+pub enum Edge { Algebraic(RealRoot), MinusInfinity, PlusInfinity, Value(Rational), Surd(Rational, Rational, Bool) }
 pub struct Span { pub lo: Edge, pub hi: Edge, pub left: Bool, pub right: Bool }
 pub struct RealSet { pub spans: Array[Span] }
 
@@ -37,6 +40,49 @@ fn parts(t: Edge) -> (Rational, Rational, Rational) {
     _ => (q(0), q(0), q(0)),
   }
 }
+pub fn root_edge(t: RealRoot) -> Result[Edge, String] {
+  if let Some(v) = roots.rational_point(t)? {
+    return Ok(Value(v))
+  }
+  Ok(Algebraic(t))
+}
+// Evaluate a polynomial at b +/- sqrt(r) in Q[sqrt(r)].
+fn at_surd(p: Array[Rational], b: Rational, r: Rational, plus: Bool) -> Int {
+  let mut u = q(0)
+  let mut v = q(0)
+  let mut i = p.len()
+  while i > 0 {
+    i -= 1
+    let w = u * b + v * r + p[i]
+    v = u + v * b
+    u = w
+  }
+  one(u, if plus { v } else { -v }, r)
+}
+fn versus(t: RealRoot, b: Edge) -> Int {
+  if let Value(v) = b {
+    if v <= t.lo {
+      return 1
+    }
+    if v >= t.hi {
+      return -1
+    }
+  } else {
+    if compare(b, Value(t.lo)) <= 0 {
+      return 1
+    }
+    if compare(b, Value(t.hi)) >= 0 {
+      return -1
+    }
+  }
+  let k = match b {
+    Value(x) => sign(poly.evaluate(t.coeff, x)),
+    Surd(a, r, plus) => at_surd(t.coeff, a, r, plus),
+    Algebraic(u) => roots.sign_at(u, t.coeff),
+    _ => 0,
+  }
+  k * sign(poly.evaluate(t.coeff, t.lo))
+}
 pub fn compare(a: Edge, b: Edge) -> Int {
   if a == b {
     return 0
@@ -46,6 +92,12 @@ pub fn compare(a: Edge, b: Edge) -> Int {
   }
   if a == PlusInfinity || b == MinusInfinity {
     return 1
+  }
+  if let Algebraic(t) = a {
+    return versus(t, b)
+  }
+  if let Algebraic(t) = b {
+    return -versus(t, a)
   }
   let (p, u, r) = parts(a)
   let (t, v, s) = parts(b)
@@ -139,6 +191,11 @@ pub fn finite_set(values: Array[Rational]) -> RealSet {
 }
 pub fn edge_text(t: Edge) -> String {
   match t {
+    Algebraic(t) => {
+      let mut parts: Array[String] = []
+      for v in t.coeff { parts = parts.push(v.format()) }
+      "root(" + parts.join(";") + "#" + t.index.to_string() + ")"
+    },
     MinusInfinity => "-inf", PlusInfinity => "inf", Value(v) => v.format(),
     Surd(a, r, pos) => {
       let offset = if a == q(0) { if pos { "" } else { "-" } } else { a.format() + (if pos { "+" } else { "-" }) }
@@ -164,6 +221,22 @@ pub fn show_set(s: RealSet) -> String {
 }
 fn parse_edge(raw: String) -> Result[Edge, String] {
   let t = raw.trim()
+  if let Some(raw) = t.strip_prefix("root(") {
+    let body = raw.strip_suffix(")").ok_or("missing )")?
+    let (coeff, idx) = body.split_once("#").ok_or("missing root index")?
+    let i = idx.to_int().ok_or("invalid root index")?
+    let mut p: Array[Rational] = []
+    for v in coeff.split(";") { p = p.push(exact.rational(v)?) }
+    if p.len() < 2 || p.len() > 33 || p[p.len() - 1] == q(0) {
+      return Err("invalid root polynomial")
+    }
+    let f = roots.square_free(p)
+    let rs = roots.intervals(f)?
+    if i < 0 || i >= rs.len() {
+      return Err("real root index out of bounds")
+    }
+    return root_edge(RealRoot { coeff: f, index: i, lo: rs[i].lo, hi: rs[i].hi })
+  }
   if t == "-inf" {
     return Ok(MinusInfinity)
   }

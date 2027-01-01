@@ -488,22 +488,41 @@ pub fn apply_rule(g: Goal, rule: String, points: Array[String]) -> Result[Proof,
   if g.kind != "division" && (g.divisor != None || g.remainder != None) {
     return Err("unexpected division fields")
   }
-  if (g.kind != "order" && g.comparison != "") || (g.kind != "logic" && g.proposition != None) {
+  if (g.kind != "order" && g.comparison != "") || (g.kind != "logic" && g.kind != "implies" && g.proposition != None) {
     return Err("unexpected relation data")
   }
-  if g.kind == "logic" && rule == "logic" {
+  if g.kind == "logic" && (rule == "logic" || rule == "sat") {
     if g.lhs != int(0) || g.rhs != int(0) || g.given != Given.Real {
       return Err("invalid propositional goal")
     }
     let (a, b) = g.proposition.ok_or("missing proposition")?
+    if rule == "sat" {
+      let (valid, lines) = logic.replay_sat(a, b, points)?
+      let p = if valid { record(g, rule, lines, []) } else { rejected(g, rule, lines) }
+      return Ok(Proof { points, ..p })
+    }
     let (valid, lines) = logic.check_logic(a, b)?
     if valid {
       return Ok(record(g, rule, lines, []))
     }
     return Ok(rejected(g, rule, lines))
   }
-  if g.kind == "order" && rule == "order" {
-    let (result, lines) = order.decision(g.lhs, g.comparison, g.rhs, g.variable, g.given)?
+  if (g.kind == "order" && (rule == "order" || rule == "regions")) || (g.kind == "ge" && rule == "regions") || (g.kind == "implies" && rule == "implies") {
+    let (result, lines) = if rule == "implies" {
+      if g.lhs != int(0) || g.rhs != int(0) {
+        return Err("invalid implication")
+      }
+      let (a, b) = g.proposition.ok_or("missing conditions")?
+      order.implication(a, b, g.variable, g.given)?
+    } else if g.kind == "ge" {
+      let xs = variables(g.lhs).concat(variables(g.rhs))
+      if xs.is_empty() {
+        return Err("expected variable")
+      }
+      order.decision(g.lhs, ">=", g.rhs, xs[0], g.given, true)?
+    } else {
+      order.decision(g.lhs, g.comparison, g.rhs, g.variable, g.given, rule == "regions")?
+    }
     if result == order.Truth.Undefined {
       return Err("undefined under assumptions: " + lines[2])
     }
@@ -582,7 +601,7 @@ pub fn apply_rule(g: Goal, rule: String, points: Array[String]) -> Result[Proof,
 }
 
 pub fn verify(g: Goal, p: Proof) -> Status {
-  if p.version != 2 || !["logic", "order", "identity", "trig", "absolute", "poly", "fraction", "positive", "witness", "induction", "derivative", "primitive", "division", "definite", "complex", "ode"].contains(p.rule) {
+  if p.version != 2 || !["sat", "implies", "regions", "logic", "order", "identity", "trig", "absolute", "poly", "fraction", "positive", "witness", "induction", "derivative", "primitive", "division", "definite", "complex", "ode"].contains(p.rule) {
     return Unsupported
   }
   if validate(g.given).is_err() || p.target != target(g) {

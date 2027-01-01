@@ -1,3 +1,6 @@
+import linear_bounds
+import syntax
+import expr
 import sets
 import expr.{Expr, q, int, sub, pow, add}
 import std.exact.{Rational}
@@ -45,16 +48,36 @@ fn polynomial(p: Array[Rational], x: String) -> Result[Signs, String] {
     let b = linear(radical(h, r, true)?)
     return Ok(product(lead, product(a, b, false), false))
   }
+  if p.len() == 5 && p[1] == q(0) && p[3] == q(0) {
+    let h = -p[2] / (q(2) * p[4])
+    let r = h * h - p[0] / p[4]
+    if r < q(0) {
+      return Ok(lead)
+    }
+    if let Edge.Value(v) = radical(q(0), r, true)? {
+      let left = polynomial([-h + v, q(0), q(1)], x)?
+      let right = polynomial([-h - v, q(0), q(1)], x)?
+      return Ok(product(lead, product(left, right, false), false))
+    }
+  }
   if let Some(v) = poly.rational_root(p) {
     let rest = poly.divide(p, [-v, q(1)]).0
     return Ok(product(linear(Edge.Value(v)), polynomial(rest, x)?, false))
   }
-  // A failed rational root search does not exclude irrational real roots.
-  let chart = roots.sign_chart(poly.from_coeff(p, x), x)?
-  if chart.roots.is_empty() {
+  let rs = roots.intervals(p)?
+  if rs.is_empty() {
     return Ok(lead)
   }
-  Err("unsupported algebraic boundary")
+  let coeff = roots.square_free(p)
+  let mut out = lead
+  for i in 0..<rs.len() {
+    let r = rs[i]
+    let edge = sets.root_edge(roots.RealRoot { coeff, index: i, lo: r.lo, hi: r.hi })?
+    let factor = linear(edge)
+    out = product(out, factor, false)
+    if r.multiplicity % 2 == 0 { out = product(out, factor, false) }
+  }
+  Ok(out)
 }
 fn signs(e: Expr, x: String) -> Result[Signs, String] {
   match e {
@@ -89,14 +112,21 @@ fn product_rule(a: Expr, b: Expr, x: String, divide: Bool) -> Result[Signs, Stri
   Ok(product(signs(a, x)?, signs(b, x)?, divide))
 }
 fn delta(a: Expr, b: Expr, x: String) -> Result[Signs, String] {
-  if let Expr.Call("abs", t) = a {
-    if let Expr.Num(c) = b {
-      let v = if c >= q(0) { sub(pow(t, 2), Expr.Num(c * c)) } else { add(pow(t, 2), int(1)) }
-      return signs(v, x)
+  if let Expr.Call(f, t) = a {
+    if f == "sqrt" || f == "abs" {
+      // On the negative half of the RHS any defined nonnegative LHS wins.
+      // On the rest compare squares, intersecting with the original domain.
+      let u = signs(t, x)?
+      let v = signs(b, x)?
+      let domain = if f == "sqrt" { set_union(u.pos, u.zero) } else { set_union(u.pos, set_union(u.neg, u.zero)) }
+      let w = signs(sub(if f == "sqrt" { t } else { pow(t, 2) }, pow(b, 2)), x)?
+      let both = intersection(domain, set_union(v.pos, v.zero))
+      let pos = set_union(intersection(domain, v.neg), intersection(both, w.pos))
+      return Ok(Signs { pos, neg: intersection(both, w.neg), zero: intersection(both, w.zero) })
     }
   }
-  if let Expr.Call("abs", t) = b {
-    if let Expr.Num(c) = a {
+  if let Expr.Call(f, t) = b {
+    if f == "abs" || f == "sqrt" {
       let d = delta(b, a, x)?
       return Ok(Signs { pos: d.neg, neg: d.pos, zero: d.zero })
     }
@@ -124,6 +154,7 @@ pub enum Truth { Always, Never, Mixed, Undefined }
 fn first_integer(e: Edge, closed: Bool) -> Rational {
   let mut n = match e {
     Edge.Value(v) => context.ceil(v),
+    Edge.Algebraic(t) => context.ceil(t.lo),
     Edge.Surd(b, r, plus) => {
       let k = (r.numerator() / r.denominator()).isqrt().unwrap().to_rational()
       -context.ceil(-b) + (if plus { k } else { -k }) - q(1)
@@ -140,7 +171,7 @@ fn inhabited(s: RealSet, d: Domain) -> Bool {
     }
     if d.integral {
       let k = compare(Edge.Value(first_integer(t.lo, t.left)), t.hi)
-      if k < 0 || (k == 0 && t.right) {
+      if linear_bounds.within(k, t.right) {
         return true
       }
     } else {
@@ -154,7 +185,26 @@ fn inhabited(s: RealSet, d: Domain) -> Bool {
   }
   false
 }
-pub fn decision(a: Expr, op: String, b: Expr, x: String, h: Given) -> Result[(Truth, Array[String]), String] {
+pub struct Regions { pub yes: RealSet, pub no: RealSet, pub steps: Array[String] }
+fn region(op: String, s: Signs) -> Result[Regions, String] {
+  let yes = select(s, op)?
+  let all = set_union(s.pos, set_union(s.zero, s.neg))
+  let mut steps = ["+ " + sets.show_set(s.pos), "0 " + sets.show_set(s.zero), "- " + sets.show_set(s.neg), "excluded = " + sets.show_set(complement(all))]
+  let mut seen: Array[String] = []
+  for span in s.pos.spans.concat(s.zero.spans).concat(s.neg.spans) {
+    for e in [span.lo, span.hi] {
+      if let Edge.Algebraic(t) = e {
+        let key = sets.edge_text(e)
+        if !seen.contains(key) {
+          steps = steps.push(t.lo.format() + " < " + key + " < " + t.hi.format())
+          seen = seen.push(key)
+        }
+      }
+    }
+  }
+  Ok(Regions { yes, no: difference(all, yes), steps })
+}
+pub fn decide(r: Regions, x: String, h: Given, details: Bool) -> Result[(Truth, Array[String]), String] {
   let _ = validate(h)?
   if x == "" {
     return Err("expected variable")
@@ -164,25 +214,145 @@ pub fn decision(a: Expr, op: String, b: Expr, x: String, h: Given) -> Result[(Tr
   let hi = match d.hi { Some(v) => Edge.Value(v), None => Edge.PlusInfinity }
   let mut allowed = interval(lo, hi, true, true)
   for v in d.excluded { allowed = difference(allowed, sets.singleton(v)) }
-  let s = delta(a, b, x)?
-  let yes = select(s, op)?
-  let defined = set_union(s.pos, set_union(s.neg, s.zero))
+  let yes = r.yes
+  let defined = set_union(yes, r.no)
   let holes = difference(allowed, defined)
   let no = difference(intersection(allowed, defined), yes)
   let field = if d.integral { "Z" } else if d.rational { "Q" } else { "R" }
-  let lines = [x + " in " + field + " intersect " + sets.show_set(allowed), "solution over R = " + sets.show_set(yes), "undefined in bounds = " + sets.show_set(holes), "counterexamples = " + field + " intersect " + sets.show_set(no)]
+  let mut lines = [x + " in " + field + " intersect " + sets.show_set(allowed), "solution over R = " + sets.show_set(yes), "undefined in bounds = " + sets.show_set(holes), "counterexamples = " + field + " intersect " + sets.show_set(no)]
   if inhabited(holes, d) {
     return Ok((Undefined, lines))
   }
+  if details { lines = lines.concat(r.steps) }
   if !inhabited(no, d) {
+    if details { lines = lines.push("no admissible counterexample in " + field) }
     return Ok((Always, lines))
+  }
+  if details {
+    for t in no.spans {
+      let mut v = q(0)
+      if let Edge.Value(l) = t.lo {
+        v = if t.left { l } else { l + q(1) }
+        if let Edge.Value(u) = t.hi { v = (l + u) / q(2) }
+      } else if let Edge.Value(u) = t.hi { v = if t.right { u } else { u - q(1) } }
+      if d.integral && t.lo != Edge.MinusInfinity { v = first_integer(t.lo, t.left) }
+      if context.accepts(d, v) && sets.member(no, v) {
+        lines = lines.push("counterexample: " + x + "=" + v.format())
+        break
+      }
+    }
   }
   if !inhabited(intersection(allowed, yes), d) {
     return Ok((Never, lines))
   }
   Ok((Mixed, lines))
 }
+pub fn decision(a: Expr, op: String, b: Expr, x: String, h: Given, details: Bool) -> Result[(Truth, Array[String]), String] {
+  decide(region(op, delta(a, b, x)?)?, x, h, details)
+}
 pub fn ask(a: Expr, op: String, b: Expr, x: String, h: Given) -> Result[Truth, String] {
-  let (t, _) = decision(a, op, b, x, h)?
+  let (t, _) = decision(a, op, b, x, h, false)?
   Ok(t)
+}
+
+pub fn refine(e: Expr, h: Given) -> Expr {
+  let v = context.refine(e, h)
+  if let Expr.Call("abs", t) = v {
+    let xs = context.variables(t)
+    if !xs.is_empty() {
+      if let Ok(Always) = ask(t, ">=", int(0), xs[0], h) {
+        return t
+      }
+      if let Ok(Always) = ask(t, "<=", int(0), xs[0], h) {
+        return expr.neg(t)
+      }
+    }
+  }
+  match v {
+    Expr.Sum(a, b) => add(refine(a, h), refine(b, h)),
+    Expr.Mul(a, b) => expr.mul(refine(a, h), refine(b, h)),
+    Expr.Div(a, b) => expr.div(refine(a, h), refine(b, h)),
+    Expr.Pow(a, n) => pow(refine(a, h), n),
+    Expr.Call(f, a) => expr.call(f, refine(a, h)),
+    _ => v,
+  }
+}
+// Strong three-valued logic. Neither negation nor union may fill a hole
+// unless the other operand already determines the truth value.
+fn invert(r: Regions) -> Regions { Regions { yes: r.no, no: r.yes, steps: r.steps.push("! = " + sets.show_set(r.no)) } }
+fn combine(a: Regions, b: Regions, and_op: Bool) -> Regions {
+  let yes = if and_op { intersection(a.yes, b.yes) } else { set_union(a.yes, b.yes) }
+  let no = if and_op { set_union(a.no, b.no) } else { intersection(a.no, b.no) }
+  let op = if and_op { "&" } else { "|" }
+  Regions { yes, no, steps: a.steps.concat(b.steps).push(op + " = " + sets.show_set(yes)) }
+}
+fn part(cs: Array[Char], a: Int, b: Int) -> String {
+  let mut s = ""
+  for i in a..<b { s += cs[i].to_string() }
+  s
+}
+fn reduce(text: String, x: String, depth: Int) -> Result[Regions, String] {
+  let t = text.trim()
+  if depth > 32 || t.len() > 4096 {
+    return Err("condition budget")
+  }
+  if t == "" {
+    return Err("missing condition")
+  }
+  let cs: Array[Char] = t.chars().collect()
+  let mut level = 0
+  let mut cut = -1
+  let mut outer = true
+  for i in 0..<cs.len() {
+    let c = cs[i]
+    if c == '(' { level += 1 }
+    if c == ')' { level -= 1 }
+    if level < 0 {
+      return Err("unexpected )")
+    }
+    if level == 0 {
+      if i + 1 < cs.len() { outer = false }
+      if c == '|' || (c == '&' && cut < 0) { cut = i }
+    }
+  }
+  if level != 0 {
+    return Err("missing )")
+  }
+  if cut >= 0 {
+    let a = reduce(part(cs, 0, cut), x, depth + 1)?
+    let b = reduce(part(cs, cut + 1, cs.len()), x, depth + 1)?
+    return Ok(combine(a, b, cs[cut] == '&'))
+  }
+  if let Some(v) = t.strip_prefix("!") {
+    return Ok(invert(reduce(v, x, depth + 1)?))
+  }
+  if outer && t.starts_with("(") {
+    return reduce(part(cs, 1, cs.len() - 1), x, depth + 1)
+  }
+  for op in ["<=", ">=", "!=", "==", "<", ">"] {
+    if let Some((l, r)) = t.split_once(op) {
+      let a = syntax.parse(l.trim())?
+      let b = syntax.parse(r.trim())?
+      let y = region(op, delta(a, b, x)?)?
+      return Ok(Regions { steps: [t].concat(y.steps).push("holds = " + sets.show_set(y.yes)), ..y })
+    }
+  }
+  Err("expected comparison")
+}
+pub fn condition_regions(t: String, x: String) -> Result[Regions, String] {
+  if x == "" {
+    return Err("expected variable")
+  }
+  reduce(t, x, 0)
+}
+pub fn reduce_conditions(t: String, x: String) -> Result[RealSet, String] {
+  let r = condition_regions(t, x)?
+  Ok(r.yes)
+}
+pub fn implication(a: String, b: String, x: String, h: Given) -> Result[(Truth, Array[String]), String] {
+  let p = condition_regions(a, x)?
+  let c = condition_regions(b, x)?
+  let mut r = combine(invert(p), c, false)
+  if p.yes.spans.is_empty() && set_union(p.yes, p.no) == real_line() { r.steps = r.steps.push("vacuous: unsatisfiable premise") }
+  decide(r, x, h, true)
 }

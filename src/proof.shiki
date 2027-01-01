@@ -1,3 +1,4 @@
+import logic
 import ode.{IVP}
 import std.exact.{Rational}
 import expr.{Expr, q, int, sub, subs, symbol}
@@ -49,8 +50,9 @@ pub fn prove(g: Goal, budget: Int) -> Result[Proof, String] {
   let rules = match g.kind {
     "eq" => ["identity", "trig", "poly", "fraction", "absolute"],
     "logic" => ["logic"],
-    "order" => ["order"],
-    "ge" => ["positive"],
+    "order" => ["regions"],
+    "implies" => ["implies"],
+    "ge" => ["positive", "regions"],
     "sum" => ["induction"],
     "derivative" => ["derivative"],
     "primitive" => ["primitive"],
@@ -65,6 +67,14 @@ pub fn prove(g: Goal, budget: Int) -> Result[Proof, String] {
     match apply_rule(g, rule, []) {
       Ok(p) => return Ok(p),
       Err(s) => if rules.len() == 1 || s.contains("budget") { reason = s },
+    }
+  }
+  if g.kind == "logic" && reason.contains("truth table budget") {
+    if let Some((a, b)) = g.proposition {
+      match logic.sat_trace(a, b) {
+        Ok(trace) => return apply_rule(g, "sat", trace),
+        Err(msg) => return Ok(unknown(g, msg)),
+      }
     }
   }
   if (g.kind != "eq" && g.kind != "ge") || reason.contains("budget") {
@@ -204,3 +214,8 @@ pub fn relation_goal(a: Expr, op: String, b: Expr, x: String, h: Given) -> Goal 
 pub fn prove_relation(a: Expr, op: String, b: Expr, x: String, h: Given) -> Proof {
   attempt(relation_goal(a, op, b, x, h))
 }
+
+pub fn implication_goal(a: String, b: String, x: String, h: Given) -> Goal {
+  Goal { kind: "implies", lhs: int(0), rhs: int(0), variable: x, given: h, proposition: Some((a, b)), .. }
+}
+pub fn prove_implication(a: String, b: String, x: String, h: Given) -> Proof { attempt(implication_goal(a, b, x, h)) }

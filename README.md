@@ -44,11 +44,11 @@ fn main() effects { Console } {
 既存の Shiki プロジェクトに追加する場合は次を実行してください。
 
 ```sh
-shiki add sushiki --git https://github.com/ks250206/sushiki.git --tag v0.6.0
+shiki add sushiki --git https://github.com/ks250206/sushiki.git --tag v0.7.0
 shiki lock
 ```
 
-## v0.6.0 の主な機能
+## v0.7.0 の主な機能
 
 | 分野 | 対応内容 |
 | --- | --- |
@@ -63,7 +63,20 @@ shiki lock
 | 線形代数 | 行列式、逆行列、連立方程式、階数、簡約行階段形、特性多項式、実固有値、固有ベクトル、対角化、LU 分解、勾配・発散・回転 |
 | 証明 | 複素恒等式、二階微分方程式の解と初期条件、多項式の偏微分・原始関数・定積分、補題の登録と再利用、複数の仮定、条件付き恒等式、平方完成・符号表、有限和の帰納法、望遠和、厳密な反例、JSON 証明記録の再検査 |
 
-### v0.6 の新機能を試す
+### v0.7 条件から結論を証明する
+
+[ガイド](https://ks250206.github.io/sushiki/#v07) · [Playground](https://ks250206.github.io/sushiki/#play)
+
+~~~shiki
+let p = s.prove_implication("x>0 & x<1","x^2<x","x",s.Given.Real)
+assert p.verdict == s.Verdict.Proved
+let a = s.reduce_conditions("x^3 <= 2 & x != 0","x").unwrap()
+assert s.show_set(a) == "(-inf, 0) | (0, root(-2;0;0;1#0)]"
+~~~
+
+高次の実根は多項式と実根番号で表します。Edge を網羅的に分岐する場合は Algebraic を追加してください。比較の符号と除外点、SAT の分岐を再検査できます。命題は最大32変数、分岐は2,048節点、真理値表は8変数までです。計算上限に達した証明は Unknown を返します。
+
+### 整数上の証明を試す
 
 [Playground](https://ks250206.github.io/sushiki/#play) の「整数での証明」で、仮定を「実数全体」に変えてみてください。`x*(x-1) >= 0` の反例は開区間 `(0, 1)` にあり、この中に整数はありません。
 
@@ -74,7 +87,7 @@ assert p.verdict == s.Verdict.Proved
 assert s.prove_logic("p & (p -> q)","q").verdict == s.Verdict.Proved
 ~~~
 
-[公式ガイド](https://ks250206.github.io/sushiki/#v06) に解集合の操作や未定義点の例があります。比較は1変数で、主に一次・二次因子に対応します。命題論理は8変数までです。証明記録は sushiki/2 を維持します。`Given` を網羅的に分岐するコードには `Lower` と `Upper` を追加してください。
+[公式ガイド](https://ks250206.github.io/sushiki/#v06) に解集合の操作や未定義点の例があります。比較は実数1変数の多項式や有理式、絶対値・平方根の一部に対応します。証明記録は sushiki/2 を維持します。`Given` を網羅的に分岐するコードには `Lower` と `Upper` を追加してください。
 
 ### 複素数・特殊関数・微分方程式を試す
 
@@ -140,9 +153,9 @@ python3 scripts/targets.py
 python3 -m http.server 4131 --directory docs
 ```
 
-- 単体テスト、[akashi](https://github.com/ks250206/akashi) の 1,000 試行、SymPy との 800 件の比較、ガイドのコード例、JavaScript 版のベンチマークを実行します。
+- 単体テスト、[akashi](https://github.com/ks250206/akashi) の 1,000 試行、SymPy との 1,000 件の比較、ガイドのコード例、JavaScript 版のベンチマークを実行します。
 - インタープリター、JavaScript、Native、Wasm で利用例を実行し、証明の保存と再検査を含む出力を照合します。
-- Shiki の形式検証は11関数を対象にしています。次数加算・参照先・商の次数・偏微分の指数・二階微分方程式の特解の次数範囲・区間の結合条件の6関数は checked、格子点と有界整数による係数計算の5関数は Z3 を信頼する設定です。範囲外の有理数演算と検査器全体は形式検証の対象外です。
+- Shiki の形式検証は13関数を対象にしています。次数加算・参照先・商の次数・偏微分の指数・二階微分方程式の特解の次数範囲・区間の結合・整数の上限・分岐添字の条件の8関数は checked、格子点と有界整数による係数計算の5関数は Z3 を信頼する設定です。範囲外の有理数演算と検査器全体は形式検証の対象外です。
 
 ## ライセンス
 

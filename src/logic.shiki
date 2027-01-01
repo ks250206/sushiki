@@ -1,3 +1,4 @@
+import linear_bounds
 pub enum Formula {
   Atom(String), Constant(Bool), Not(Formula), And(Formula, Formula),
   Or(Formula, Formula), Implies(Formula, Formula), Iff(Formula, Formula),
@@ -140,12 +141,12 @@ pub fn truth_table(f: Formula) -> Result[TruthTable, String] {
   Ok(TruthTable { names, rows, results })
 }
 pub fn satisfiable(f: Formula) -> Result[Bool, String] {
-  let t = truth_table(f)?
-  Ok(t.results.contains(true))
+  let (ok, _) = sat(f)?
+  Ok(ok)
 }
 pub fn entails(a: Formula, b: Formula) -> Result[Bool, String] {
-  let t = truth_table(Implies(a, b))?
-  Ok(!t.results.contains(false))
+  let (ok, _) = sat(And(a, Not(b)))?
+  Ok(!ok)
 }
 pub fn check_logic(left: String, right: String) -> Result[(Bool, Array[String]), String] {
   let a = parse_logic(left)?
@@ -167,4 +168,140 @@ pub fn check_logic(left: String, right: String) -> Result[(Bool, Array[String]),
   else if n == 0 { lines = lines.push("vacuous: unsatisfiable premise") }
   else { lines = lines.push("conclusion true whenever premise holds") }
   Ok((valid, lines))
+}
+
+// A partial valuation is -1 (false), 0 (unassigned), or 1 (true).
+fn partial(f: Formula, names: Array[String], row: Array[Int]) -> Int {
+  match f {
+    Atom(v) => {
+      for i in 0..<names.len() { if names[i] == v {
+        return row[i]
+      }
+      }
+      0
+    },
+    Constant(t) => if t { 1 } else { -1 },
+    Not(a) => -partial(a, names, row),
+    And(a, b) => partial(a, names, row).min(partial(b, names, row)),
+    Or(a, b) => partial(a, names, row).max(partial(b, names, row)),
+    Implies(a, b) => (-partial(a, names, row)).max(partial(b, names, row)),
+    Iff(a, b) => partial(a, names, row) * partial(b, names, row),
+  }
+}
+fn initial(f: Formula) -> Result[(Array[String], Array[Int]), String] {
+  let mut names: Array[String] = []
+  let mut row: Array[Int] = []
+  for v in atoms(f) {
+    if names.contains(v) { continue }
+    if names.len() >= 32 {
+      return Err("SAT budget: 32 variables")
+    }
+    names = names.push(v)
+    row = row.push(0)
+  }
+  Ok((names.sorted(), row))
+}
+// A conflict tree is a prefix list of splitting indices and closed leaves.
+// Prefer a forced literal. Record the inconsistent branch as well so that
+// replay needs neither variable selection nor propagation heuristics.
+fn search(f: Formula, names: Array[String], row: Array[Int], limit: Int) -> Result[(Bool, Array[String]), String] {
+  if limit <= 0 {
+    return Err("SAT node budget")
+  }
+  let status = partial(f, names, row)
+  if status < 0 {
+    return Ok((false, ["-"]))
+  }
+  if status > 0 {
+    let mut model = ["model"]
+    for k in row { model = model.push(if k > 0 { "1" } else { "0" }) }
+    return Ok((true, model))
+  }
+  let mut split = -1
+  let mut next = row
+  for i in 0..<names.len() {
+    if row[i] != 0 { continue }
+    if split < 0 { split = i }
+    next[i] = -1
+    let low = partial(f, names, next)
+    next[i] = 1
+    let high = partial(f, names, next)
+    next[i] = 0
+    if low < 0 || high < 0 { split = i
+      break
+    }
+  }
+  if split < 0 {
+    return Err("incomplete assignment")
+  }
+  next[split] = -1
+  let (found, left) = search(f, names, next, limit - 1)?
+  if found {
+    return Ok((true, left))
+  }
+  next[split] = 1
+  let (other, right) = search(f, names, next, limit - 1 - left.len())?
+  if other {
+    return Ok((true, right))
+  }
+  Ok((false, [split.to_string()].concat(left).concat(right)))
+}
+fn sat(f: Formula) -> Result[(Bool, Array[String]), String] {
+  let (names, row) = initial(f)?
+  search(f, names, row, 2048)
+}
+pub fn sat_trace(a: String, b: String) -> Result[Array[String], String] {
+  let (_, trace) = sat(And(parse_logic(a)?, Not(parse_logic(b)?)))?
+  Ok(trace)
+}
+fn closed(f: Formula, xs: Array[String], row: Array[Int], trace: Array[String], at: Int) -> Result[Int, String] {
+  if at >= trace.len() {
+    return Err("missing branch")
+  }
+  if trace[at] == "-" {
+    if partial(f, xs, row) != -1 {
+      return Err("unverified conflict")
+    }
+    return Ok(at + 1)
+  }
+  let i = trace[at].to_int().ok_or("invalid branch")?
+  if !linear_bounds.valid_split(i, xs.len()) || row[i] != 0 || trace[at] != i.to_string() {
+    return Err("invalid split")
+  }
+  let mut child = row
+  child[i] = -1
+  let j = closed(f, xs, child, trace, at + 1)?
+  child[i] = 1
+  closed(f, xs, child, trace, j)
+}
+pub fn replay_sat(a: String, b: String, trace: Array[String]) -> Result[(Bool, Array[String]), String] {
+  let f = And(parse_logic(a)?, Not(parse_logic(b)?))
+  let (xs, row) = initial(f)?
+  if trace.is_empty() || trace.len() > 2048 {
+    return Err("SAT trace budget")
+  }
+  let lines = ["SAT variables = " + xs.len().to_string()]
+  if trace[0] == "model" {
+    if trace.len() != xs.len() + 1 {
+      return Err("wrong model length")
+    }
+    let mut bs: Array[Bool] = []
+    let mut witness: Array[String] = []
+    for i in 0..<xs.len() {
+      let bit = trace[i + 1]
+      if bit != "0" && bit != "1" {
+        return Err("wrong bit")
+      }
+      bs = bs.push(bit == "1")
+      witness = witness.push(xs[i] + "=" + (bit == "1").to_string())
+    }
+    if !value(f, xs, bs) {
+      return Err("not a counterexample")
+    }
+    return Ok((false, lines.push("counterexample: " + witness.join(", "))))
+  }
+  if closed(f, xs, row, trace, 0)? != trace.len() {
+    return Err("unused branches")
+  }
+  Ok((true, lines.push("closed branches = " + ((trace.len() + 1) / 2).to_string())))
 }

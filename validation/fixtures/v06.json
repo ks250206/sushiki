@@ -1,0 +1,189 @@
+[
+  {
+    "inputs": [
+      "order",
+      "x*(x-1)",
+      "0",
+      ">=;x:int"
+    ],
+    "proof": {
+      "conditions": [],
+      "names": [],
+      "points": [],
+      "refs": [
+        -1,
+        0,
+        1,
+        2
+      ],
+      "rule": "order",
+      "steps": [
+        "x in Z intersect (-inf, inf)",
+        "solution over R = (-inf, 0] | [1, inf)",
+        "undefined in bounds = {}",
+        "counterexamples = Z intersect (0, 1)"
+      ],
+      "target": "5:order1:x1:1*V1:x+V1:xN2:-1N1:02:>=1:x1:*1:*4:true4:true0:",
+      "values": [],
+      "verdict": {
+        "Proved": []
+      },
+      "version": 2
+    }
+  },
+  {
+    "inputs": [
+      "order",
+      "x*(x-1)",
+      "0",
+      ">=;real"
+    ],
+    "proof": {
+      "conditions": [],
+      "names": [],
+      "points": [],
+      "refs": [
+        -1,
+        0,
+        1,
+        2
+      ],
+      "rule": "order",
+      "steps": [
+        "x in R intersect (-inf, inf)",
+        "solution over R = (-inf, 0] | [1, inf)",
+        "undefined in bounds = {}",
+        "counterexamples = R intersect (0, 1)"
+      ],
+      "target": "5:order1:x1:1*V1:x+V1:xN2:-1N1:02:>=",
+      "values": [],
+      "verdict": {
+        "Disproved": []
+      },
+      "version": 2
+    }
+  },
+  {
+    "inputs": [
+      "logic",
+      "p & (p -> q)",
+      "q",
+      "real"
+    ],
+    "proof": {
+      "conditions": [],
+      "names": [],
+      "points": [],
+      "refs": [
+        -1,
+        0,
+        1
+      ],
+      "rule": "logic",
+      "steps": [
+        "assignments = 4",
+        "premise true = 1",
+        "conclusion true whenever premise holds"
+      ],
+      "target": "5:logic1:n1:1N1:0N1:012:p & (p -> q)1:q",
+      "values": [],
+      "verdict": {
+        "Proved": []
+      },
+      "version": 2
+    }
+  },
+  {
+    "inputs": [
+      "logic",
+      "p | q",
+      "p",
+      "real"
+    ],
+    "proof": {
+      "conditions": [],
+      "names": [],
+      "points": [],
+      "refs": [
+        -1,
+        0,
+        1
+      ],
+      "rule": "logic",
+      "steps": [
+        "assignments = 4",
+        "premise true = 3",
+        "counterexample: p=false, q=true"
+      ],
+      "target": "5:logic1:n1:1N1:0N1:05:p | q1:p",
+      "values": [],
+      "verdict": {
+        "Disproved": []
+      },
+      "version": 2
+    }
+  },
+  {
+    "inputs": [
+      "prove",
+      "(x^2-1)/(x^2+x)",
+      "(x-1)/x",
+      "real"
+    ],
+    "proof": {
+      "conditions": [
+        "x^2 + x",
+        "x"
+      ],
+      "names": [],
+      "points": [],
+      "refs": [
+        -1,
+        0,
+        1,
+        2
+      ],
+      "rule": "fraction",
+      "steps": [
+        "x^2 + x != 0",
+        "x != 0",
+        "(x^2 - 1)*x = (x - 1)*(x^2 + x)",
+        "exact interpolation: 4"
+      ],
+      "target": "2:eq1:n1:1/+^1:2V1:xN2:-1+^1:2V1:xV1:x/+V1:xN2:-1V1:x",
+      "values": [],
+      "verdict": {
+        "Conditional": []
+      },
+      "version": 2
+    }
+  },
+  {
+    "inputs": [
+      "ge",
+      "x^2",
+      "0",
+      "real"
+    ],
+    "proof": {
+      "conditions": [],
+      "names": [],
+      "points": [],
+      "refs": [
+        -1,
+        0
+      ],
+      "rule": "positive",
+      "steps": [
+        "x^2",
+        "sum/product of nonnegative terms"
+      ],
+      "target": "2:ge1:n1:1^1:2V1:xN1:0",
+      "values": [],
+      "verdict": {
+        "Proved": []
+      },
+      "version": 2
+    }
+  }
+]

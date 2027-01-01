@@ -45,7 +45,7 @@ fn assumptions(raw: String) -> Result[s.Given, String] {
 
 fn axis(raw: String) -> String { if raw == "real" || raw == "" { "x" } else { raw } }
 fn logic_tex(t: String) -> String {
-  t.replace("_", "\\_").replace("<->", "\\leftrightarrow ").replace("->", "\\to ").replace("&", "\\land ").replace("|", "\\lor ").replace("!", "\\neg ")
+  t.replace("!=", "\\ne ").replace(">=", "\\ge ").replace("<=", "\\le ").replace("==", "=").replace("_", "\\_").replace("<->", "\\leftrightarrow ").replace("->", "\\to ").replace("&", "\\land ").replace("|", "\\lor ").replace("!", "\\neg ")
 }
 fn equation(g: s.Goal) -> String {
   let a = s.latex(g.lhs)
@@ -64,6 +64,10 @@ fn equation(g: s.Goal) -> String {
     },
     "sum" => "\\sum_{n=" + g.start.to_string() + "}^{N} (" + a + ") \\stackrel{?}{=} " + s.latex(s.subs(g.rhs, "n", s.symbol("N"))),
     "division" => a + " \\stackrel{?}{=} (" + s.latex(g.divisor.unwrap()) + ")(" + b + ") + " + s.latex(g.remainder.unwrap()),
+    "implies" => {
+      let (l, r) = g.proposition.unwrap()
+      "(" + logic_tex(l) + ") \\Longrightarrow (" + logic_tex(r) + ")"
+    },
     "logic" => {
       let (l, r) = g.proposition.unwrap()
       logic_tex(l) + " \\models " + logic_tex(r)
@@ -186,6 +190,12 @@ fn compute(mode: String, left: String, right: String, raw: String, data: String)
   }
   if mode == "latex" {
     return Ok(display(s.parse_latex(left)?))
+  }
+  if mode == "conditions" {
+    return Ok(s.show_set(s.reduce_conditions(left, "x")?))
+  }
+  if mode == "implies" {
+    return replay(s.implication_goal(left, right, "x", assumptions(raw)?), data, false)
   }
   if mode == "logic" {
     return replay(s.logic_goal(left, right), data, false)

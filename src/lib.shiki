@@ -1,16 +1,16 @@
 pub import logic.{Formula, TruthTable, parse_logic, truth_table, satisfiable, entails}
-pub import order.{Truth, ask, solve_inequality}
+pub import order.{Regions, condition_regions, reduce_conditions, refine, Truth, ask, solve_inequality}
 pub import sets.{Edge, Span, RealSet, empty_set, real_line, interval, singleton, finite_set, radical, member, set_union, intersection, difference, complement, subset, parse_set, show_set}
 pub import ode.{IVP, ode_second}
 pub import complex.{Complex, complex_parts, conjugate, complex_abs, rectangular, solve_complex}
 pub import series.{Series, series}
 import expr
-pub import context.{Given, validate, refine}
-pub import roots.{SolutionSet, solve_set, Root, Isolation, SignChart, isolate, sign_chart}
+pub import context.{Given, validate}
+pub import roots.{RealRoot, SolutionSet, solve_set, Root, Isolation, SignChart, isolate, sign_chart}
 pub import matrix.{LU, lu, Eigenspace, eigenvectors, Diagonalization, diagonalize, rref, rank, charpoly, det, inverse, matmul, linear_solve, eigenvalues}
 pub import calculus.{Transform, laplace_with_domain, Limit, limit_side, limit_infinity, diff_n, definite_q, diff, integrate, definite, taylor, limit, ode_linear, laplace, gradient, divergence, curl, bisect}
 pub import evidence.{Goal, Proof, Verdict, Status, verify, save_proof, load_proof}
-pub import proof.{logic_goal, prove_logic, relation_goal, prove_relation, prove_complex, ode_goal, prove_ode, Lemma, register_lemma, rewrite_lemma, integral_goal, prove_definite, prove_derivative, prove_primitive, prove_division, division_goal, telescope, prove, prove_sum_from, prove_equal, prove_under, prove_ge, prove_sum, check, check_chain}
+pub import proof.{implication_goal, prove_implication, logic_goal, prove_logic, relation_goal, prove_relation, prove_complex, ode_goal, prove_ode, Lemma, register_lemma, rewrite_lemma, integral_goal, prove_definite, prove_derivative, prove_primitive, prove_division, division_goal, telescope, prove, prove_sum_from, prove_equal, prove_under, prove_ge, prove_sum, check, check_chain}
 pub import expr.{gamma, erf, erfc, sinh, cosh, Expr, int, symbol, add, sub, mul, div, pow, neg, call, sin, cos, sqrt, exp, subs, substitute, evalf}
 pub import syntax.{parse_latex, parse, parse_with, Limits, show, latex}
 pub import poly.{poly_gcd, poly_lcm, solve_system, div_rem, expand, simplify, together, solve, factor, apart, cancel, Reduction}
@@ -560,7 +560,7 @@ fn read(t: String) -> Expr { parse(t).unwrap() }
   assert show_set(solve_inequality(read("0/(x-2)"), "==", int(0), "x").unwrap()) == "(-inf, 2) | (2, inf)"
   assert show_set(solve_inequality(read("abs(2*x-1)"), "<", int(3), "x").unwrap()) == "(-1, 2)"
   assert show_set(solve_inequality(read("x^3-x"), "<=", int(0), "x").unwrap()) == "(-inf, -1] | [0, 1]"
-  assert solve_inequality(read("x^3-2"), ">", int(0), "x").is_err()
+  assert solve_inequality(read("x^3-2"), ">", int(0), "x").is_ok()
   assert solve_inequality(read("x+y"), ">", int(0), "x").is_err()
 }
 
@@ -588,7 +588,7 @@ fn read(t: String) -> Expr { parse(t).unwrap() }
   assert prove_logic("true", "!(a & b) <-> (!a | !b)").verdict == Verdict.Proved
   assert prove_logic("true", "false").verdict == Verdict.Disproved
   assert prove_logic("p & !p", "q").steps[2].contains("vacuous")
-  assert prove_logic("a&b&c&d&e&f&g&h&i", "a").verdict == Verdict.Unknown
+  assert prove_logic("a&b&c&d&e&f&g&h&i", "a").verdict == Verdict.Proved
   for bad in ["", "!", "a |", ")(", "a()", "(a)(b)", "a b", "x > 1", "1", "a && b", "!".repeat(34) + "p"] {
     assert parse_logic(bad).is_err()
   }
@@ -618,4 +618,85 @@ fn read(t: String) -> Expr { parse(t).unwrap() }
   assert verify(h, load_proof(save_proof(r).unwrap()).unwrap()) == Status.Valid
   assert verify(h, p) == Status.Invalid
   assert verify(h, Proof { steps: p.steps, ..r }) == Status.Invalid
+}
+
+@test fn algebraic_regions() {
+  let a = solve_inequality(read("x^3"), "<=", int(2), "x").unwrap()
+  assert show_set(a) == "(-inf, root(-2;0;0;1#0)]"
+  assert parse_set(show_set(a)).unwrap() == a
+  assert ask(read("x^3"), "!=", int(2), "x", Given.RationalValue("x")).unwrap() == Truth.Always
+  assert ask(read("x^3"), "<", int(2), "x", Given.Integer("x")).unwrap() == Truth.Mixed
+  assert show_set(solve_inequality(read("x^4-5*x^2+6"), "<=", int(0), "x").unwrap()) == "[-sqrt(3), -sqrt(2)] | [sqrt(2), sqrt(3)]"
+  let b = solve_inequality(read("x^5-x-1"), ">", int(0), "x").unwrap()
+  assert member(b, expr.q(2)) && !member(b, expr.q(1))
+  assert show_set(solve_inequality(read("(x^3-2)/(x^3-2)"), "==", int(1), "x").unwrap()) == "(-inf, root(-2;0;0;1#0)) | (root(-2;0;0;1#0), inf)"
+  assert parse_set("{root(1;0;1#0)}").is_err()
+}
+@test fn shared_root() {
+  let a = parse_set("{root(-2;0;0;1#0)}").unwrap()
+  let b = parse_set("{root(-2;0;-2;1;0;1#0)}").unwrap()
+  assert subset(a, b) && subset(b, a)
+  let c = parse_set("{root(-20001;0;0;10000#0)}").unwrap()
+  assert intersection(a, c) == empty_set()
+  assert subset(a, parse_set("(-inf,root(-20001;0;0;10000#0))").unwrap())
+  assert subset(parse_set("{sqrt(2)}").unwrap(), parse_set("{root(-2;0;1#1)}").unwrap())
+  assert show_set(parse_set("{root(-1;0;0;27#0)}").unwrap()) == "{1/3}"
+}
+
+@test fn comparison_extension() {
+  assert show_set(solve_inequality(read("sqrt(x+1)"), "<", int(2), "x").unwrap()) == "[-1, 3)"
+  assert show_set(solve_inequality(read("abs(x-1)"), "<=", symbol("x"), "x").unwrap()) == "[1/2, inf)"
+  assert show_set(solve_inequality(read("sqrt(x)"), ">", int(-1), "x").unwrap()) == "[0, inf)"
+  assert show_set(solve_inequality(int(-1), ">", read("sqrt(x)"), "x").unwrap()) == "{}"
+  assert refine(read("abs(x-3)"), Given.Lower("x", expr.q(3))) == read("x-3")
+  let e = read("x*(x-1)")
+  assert prove_ge(e, int(0), Given.Integer("x")).verdict == Verdict.Proved
+  assert prove_relation(e, ">=", int(0), "x", Given.Real).steps.contains("counterexample: x=1/2")
+}
+@test fn real_conditions() {
+  assert show_set(reduce_conditions("x<-1 | (x>=0 & x^2<4)", "x").unwrap()) == "(-inf, -1) | [0, 2)"
+  assert show_set(reduce_conditions("!(1/x > 0)", "x").unwrap()) == "(-inf, 0)"
+  assert show_set(reduce_conditions("x==0 | 1/x != 0", "x").unwrap()) == "(-inf, inf)"
+  assert prove_implication("x!=0", "1/x!=0", "x", Given.Real).verdict == Verdict.Proved
+  assert prove_implication("x>=0", "1/x!=0", "x", Given.Real).verdict == Verdict.Unknown
+  assert prove_implication("x>0 & x<1", "x^2<x", "x", Given.Real).verdict == Verdict.Proved
+  assert prove_implication("x>=0", "x^2>x", "x", Given.Real).verdict == Verdict.Disproved
+  for t in ["", "x<", "x<y", "x><1", "x>0 &", "x>0||x<1", "x<0<2", "(x>0", "x>0)"] {
+    assert reduce_conditions(t, "x").is_err()
+  }
+}
+@test fn implication_record() {
+  let g = implication_goal("(x>1)&(x<3)", "x^2>1", "x", Given.Real)
+  let p = prove(g, 0).unwrap()
+  assert p.verdict == Verdict.Proved
+  assert verify(g, load_proof(save_proof(p).unwrap()).unwrap()) == Status.Valid
+  assert verify(g, Proof { steps: ["true"], ..p }) == Status.Invalid
+  assert verify(Goal { given: Given.Integer("x"), ..g }, p) == Status.Invalid
+  let r = relation_goal(read("x^3"), "<", int(2), "x", Given.Real)
+  let w = prove(r, 0).unwrap()
+  assert w.verdict == Verdict.Disproved && verify(r, w) == Status.Valid
+  let mut steps = w.steps
+  steps[steps.len() - 1] = "bad"
+  assert verify(r, Proof { steps, ..w }) == Status.Invalid
+}
+@test fn branch_replay() {
+  let mut names: Array[String] = []
+  for i in 0..<32 { names = names.push("p" + i.to_string()) }
+  let a = names.join(" & ")
+  let g = logic_goal(a, "p31")
+  let p = prove(g, 0).unwrap()
+  assert p.verdict == Verdict.Proved && p.rule == "sat" && verify(g, p) == Status.Valid
+  assert verify(g, Proof { points: ["-"], ..p }) == Status.Invalid
+  assert verify(g, Proof { points: p.points.push("-"), ..p }) == Status.Invalid
+  assert truth_table(parse_logic(a).unwrap()).is_err()
+  assert satisfiable(parse_logic(a).unwrap()).unwrap()
+  let h = logic_goal(a, "!p0")
+  let r = prove(h, 0).unwrap()
+  assert r.verdict == Verdict.Disproved && verify(h, r) == Status.Valid
+  assert verify(h, Proof { points: ["model"], ..r }) == Status.Invalid
+  assert prove_logic(a, "another").verdict == Verdict.Unknown
+  for t in ["p & !p", "p | !p", "a <-> !a", "a -> b", "(a | b) & (!a & !b)"] {
+    let f = parse_logic(t).unwrap()
+    assert satisfiable(f).unwrap() == truth_table(f).unwrap().results.contains(true)
+  }
 }

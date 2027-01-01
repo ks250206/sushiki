@@ -14,7 +14,7 @@
 </div></header>
 <main>
 <section class="hero">
-<div><p class="eyebrow">SHIKI / SYMBOLIC MATH · v0.6.0</p>
+<div><p class="eyebrow">SHIKI / SYMBOLIC MATH · v0.7.0</p>
 <h1>数式を変形し、<br>命題を証明する。</h1>
 <p>sushiki（数式）は Shiki の記号計算ライブラリです。<br>不等式の解を数直線で調べ、仮定を変えて証明や反例を確かめられます。</p>
 <a class="cta" href="#start">導入ガイド <span>↓</span></a><a href="#play">ブラウザで試す ↓</a></div>
@@ -31,6 +31,8 @@
 <section id="play" class="lab">
 <div class="title"><h2>数式を試す</h2><small>ブラウザ内で計算 · 入力の送信なし</small></div>
 <div class="presets">
+<button data-op="conditions">連立不等式</button><button data-op="implies">条件から証明</button>
+<button data-op="logic" data-lhs="a &amp; b &amp; c &amp; d &amp; e &amp; f &amp; g &amp; h &amp; i" data-rhs="i">9変数の証明</button>
 <button data-op="inequality">不等式を解く</button><button data-op="order">整数での証明</button><button data-op="difference">集合の差</button><button data-op="logic">命題の証明</button><button data-op="truth">真理値表</button>
 <button data-op="ode">二階微分方程式</button><button data-op="rect">複素数</button><button data-op="complex">複素恒等式</button><button data-op="special">特殊関数</button>
 <button data-op="integrate" data-lhs="exp(-x^2)">ガウス積分</button>
@@ -43,6 +45,7 @@
 <form id="calc">
 <div class="row"><label>操作<select id="mode">
 <optgroup label="集合・不等式・論理">
+<option value="conditions">複合条件の実数解</option><option value="implies">条件から結論を証明</option>
 <option value="inequality">不等式の実数解</option>
 <option value="order">仮定の下で比較を証明</option>
 <option value="union">和集合 A ∪ B</option>
@@ -137,11 +140,11 @@
 <p class="hint">通常の入力では積は <code>2*x</code>、べき乗は <code>x^2</code>、分数は <code>1/3</code> と入力します。「LaTeXを読み込む」では <code>\frac{x^{2}}{3}</code> も使えます。入力は 8,192 文字、実行は 15 秒までです。</p>
 </section>
 <div class="book">
-<aside><nav><b>ガイド</b><a href="#start">01　導入と最初の式</a><a href="#v06">v0.6 集合と論理</a><a href="#v05">v0.5 複素数と微分方程式</a><a href="#algebra">02　式変形と求解</a><a href="#analysis">03　微積分と行列</a><a href="#proof">04　証明と反例</a><a href="#api">05　API 一覧</a><a href="#limits">06　制限と検証</a></nav></aside>
+<aside><nav><b>ガイド</b><a href="#start">01　導入と最初の式</a><a href="#v07">v0.7 条件からの証明</a><a href="#v06">v0.6 集合と論理</a><a href="#v05">v0.5 複素数と微分方程式</a><a href="#algebra">02　式変形と求解</a><a href="#analysis">03　微積分と行列</a><a href="#proof">04　証明と反例</a><a href="#api">05　API 一覧</a><a href="#limits">06　制限と検証</a></nav></aside>
 <article>
 <section id="start"><div class="eyebrow">01 &nbsp; GET STARTED</div><h2>導入と最初の式</h2>
 <p><a href="https://github.com/ks250206/shiki-lang/releases/tag/v0.14.3">Shiki 0.14.3</a> の CLI を用意し、プロジェクトのルートで依存関係を追加します。ライブラリの実行に Python は不要です。</p>
-<pre>shiki add sushiki --git https://github.com/ks250206/sushiki.git --tag v0.6.0
+<pre>shiki add sushiki --git https://github.com/ks250206/sushiki.git --tag v0.7.0
 shiki lock</pre>
 <p>次のコードを <code>src/main.shiki</code> に保存し、<code>shiki run</code> で実行します。両辺を展開して比較し、最後に別の方法で等式を再検査します。</p>
 <pre>@@EXAMPLE@@</pre>
@@ -180,7 +183,35 @@ assert f == s.parse("3*x^2*y/2+2").unwrap()</pre>
 <p>LaTeX 入力は英字1文字の変数、暗黙の積、整数べき、<code>\frac</code>、<code>\sqrt</code>、<code>\sin(x)</code> などの基本関数に対応します。複数桁や負の指数は波括弧で囲み、関数の引数には括弧を付けます。数式の区切り記号・マクロ・文書全体は扱いません。</p>
 <p>「グラフを描く」で <code>sin(x)</code> や <code>x^3-3*x</code> を入力すると、指定範囲の401点を浮動小数点で近似評価します。点の間にある根や不連続性を見落とす場合があります。証明ではこの近似値を使いません。</p>
 <a class="try" href="#play" data-op="latex">LaTeX 入力を試す ↑</a>　<a class="try" href="#play" data-op="plot">グラフを描く ↑</a></section>
-<section id="v06"><div class="eyebrow">NEW &nbsp; v0.6</div><h2>集合・不等式・命題論理</h2>
+<section id="v07"><div class="eyebrow">NEW &nbsp; v0.7</div><h2>複数の条件から結論を証明する</h2>
+<p>0 &lt; x &lt; 1 なら x² &lt; x です。区間を広げて x = 1 を含めると、そこで等号になり反例が見つかります。前提と結論は別の欄に入力します。</p>
+<pre>let g = s.implication_goal("x&gt;0 &amp; x&lt;1","x^2&lt;x","x",s.Given.Real)
+let p = s.prove(g,0).unwrap()
+assert p.verdict == s.Verdict.Proved
+assert s.verify(g,s.load_proof(s.save_proof(p).unwrap()).unwrap()) == s.Status.Valid
+let q = s.prove_implication("x&gt;0 &amp; x&lt;=1","x^2&lt;x","x",s.Given.Real)
+assert q.verdict == s.Verdict.Disproved</pre>
+<a class="try" href="#play" data-op="implies">仮定を変えて証明する ↑</a>
+<h3>定義域と否定</h3>
+<p>比較を否定 <code>!</code>、連言 <code>&amp;</code>、選言 <code>|</code> の順で結びます。連鎖比較は2つの比較に分けます。未定義の点は否定しても未定義です。連言で片方が偽、選言で片方が真ならその値が優先されます。含意は前提の否定と結論の選言です。仮定内に未定義点が残る証明は Unknown です。</p>
+<pre>let a = s.reduce_conditions("!(1/x &gt; 0)","x").unwrap()
+assert s.show_set(a) == "(-inf, 0)"
+let b = s.reduce_conditions("sqrt(x+1) &lt; 2 &amp; abs(x-1) &lt;= x","x").unwrap()
+assert s.show_set(b) == "[1/2, 3)"</pre>
+<h3>高次の根を端点として使う</h3>
+<p><code>root(-2;0;0;1#0)</code> は定数項から昇べき順に係数を並べた x³−2 の実根のうち、小さい順で番号0の根です。証明ではその根だけを含む有理数区間も記録します。比較は有理数のまま行います。分母の零点は約分後も除外します。</p>
+<pre>let s1 = s.reduce_conditions("x^3 &lt;= 2 &amp; x != 0","x").unwrap()
+assert s.show_set(s1) == "(-inf, 0) | (0, root(-2;0;0;1#0)]"
+assert s.parse_set(s.show_set(s1)).unwrap() == s1
+let f = s.parse("x^3").unwrap()
+assert s.ask(f,"!=",s.int(2),"x",s.Given.RationalValue("x")).unwrap() == s.Truth.Always</pre>
+<a class="try" href="#play" data-op="conditions">連立不等式を解く ↑</a>
+<h3>大きな命題の検査</h3>
+<p>9〜32変数の命題は、前提が真で結論が偽になる割当を探します。反例がなければ各分岐が矛盾することを示す記録を残します。探索の上限は2,048節点で、上限に達すると判定不能になります。真理値表の表示は8変数までです。</p>
+<pre>let p = s.prove_logic("a &amp; b &amp; c &amp; d &amp; e &amp; f &amp; g &amp; h &amp; i","i")
+assert p.verdict == s.Verdict.Proved
+assert p.rule == "sat"</pre></section>
+<section id="v06"><div class="eyebrow"> &nbsp; v0.6</div><h2>集合・不等式・命題論理</h2>
 <h3 id="sets">解から特定の点を除く</h3>
 <p>実数で x² ≤ 2 を解き、結果から 0 を除きます。根号は小数に丸めずに比較します。<code>[ ]</code> は端点を含み、<code>( )</code> は含みません。<code>|</code> は和集合、<code>{}</code> は空集合です。</p>
 <pre>let x2 = s.parse("x^2").unwrap()
@@ -208,7 +239,7 @@ assert s.ask(f,"==",s.int(1),"x",h).unwrap() == s.Truth.Undefined
 assert s.prove_relation(f,"==",s.int(1),"x",h).verdict == s.Verdict.Unknown
 let nz = s.Given.Nonzero("x")
 assert s.prove_relation(f,"==",s.int(1),"x",nz).verdict == s.Verdict.Proved</pre>
-<p>比較記号は <code>&lt; &lt;= &gt; &gt;= == !=</code> です。実数解には元の分母の零点を含めません。1変数の一次式・二次式、その積や商、絶対値と定数の比較などに対応します。展開後の各多項式は32次までで、有理根や二次式の根に分解できない境界（例　x³ = 2）は未対応です。求解はエラー、証明は Unknown になります。</p>
+<p>比較記号は <code>&lt; &lt;= &gt; &gt;= == !=</code> です。実数解には元の分母の零点を含めません。1変数の多項式と有理式、片側が絶対値や平方根の比較に対応します。各展開多項式は32次までです。根の分離や有理性判定が計算上限に達すると、求解はエラー、証明は Unknown になります。</p>
 <a class="try" href="#play" data-op="order">整数での証明を試す ↑</a>
 <h3 id="logic">前提から結論が導けるか確かめる</h3>
 <p>「p が真なら q が真」と「p が真」を仮定すると q が導けます。逆に q が真だと分かっても、p は偽かもしれません。前提を <code>true</code> にすると恒真性を検査できます。</p>
@@ -219,7 +250,7 @@ assert s.entails(a,s.parse_logic("q").unwrap()).unwrap()
 let p = s.prove_logic("q &amp; (p -&gt; q)","p")
 assert p.verdict == s.Verdict.Disproved
 assert p.steps[2].contains("p=false, q=true")</pre>
-<p>強い順に否定 <code>!</code>、論理積 <code>&amp;</code>、論理和 <code>|</code>、含意 <code>-&gt;</code>（右結合）、同値 <code>&lt;-&gt;</code> です。真理値表では 1 が真、0 が偽です。前提が常に偽の場合は含意が成立し、その理由を記録します。命題変数は合計8個、最大256通りです。式ごとに2,048文字、128トークン、解析の深さ32までです。量化子や数学の不等式を直接含む論理式は扱いません。</p>
+<p>強い順に否定 <code>!</code>、論理積 <code>&amp;</code>、論理和 <code>|</code>、含意 <code>-&gt;</code>（右結合）、同値 <code>&lt;-&gt;</code> です。真理値表では 1 が真、0 が偽です。前提が常に偽の場合は含意が成立し、その理由を記録します。命題変数は合計32個、表は最大256行です。式ごとに2,048文字、128トークン、解析の深さ32までです。量化子は未対応です。数学の比較には「条件から結論を証明」を使ってください。</p>
 <a class="try" href="#play" data-op="logic">命題を証明する ↑</a>　<a class="try" href="#play" data-op="truth">真理値表を作る ↑</a></section>
 <section id="v05"><div class="eyebrow"> &nbsp; v0.5</div><h2>複素数・特殊関数・微分方程式</h2>
 <h3 id="complex">虚数単位 I を含む式を計算する</h3>
@@ -454,6 +485,8 @@ assert s.prove_sum(f, sum, "n").verdict == s.Verdict.Proved</pre>
 <section id="limits"><div class="eyebrow">06 &nbsp; VERIFICATION</div><h2>制限と検証</h2>
 <p>標準の入力上限は 8,192 文字・640 トークン・深さ 40・指数の絶対値 1,024 です。<code>parse_with</code> で設定できます。安全上の上限は 65,536 文字、896 トークン、深さ 64、指数の絶対値 1,024、各トークン 128 文字です。0⁰ は 1 とします。</p>
 <p>多項式は全次数 4,096、2,048 項、積の一段で 65,536 組までです。Sturm 列は 32 次までで、近接根の分離に深さ制限があります。行列は次元の一律制限を外し、消去法は行数×列数×小さい方の次元を 200 万まで、特性多項式は次元の 4 乗を 200 万までとします。厳密数には Shiki 本体のサイズ上限もあります。</p>
+<h3>v0.6 からの移行</h3>
+<p>証明記録は sushiki/2 のままです。新しい規則は regions、implies、sat です。旧版の order も検査できます。Edge の網羅的な分岐には Algebraic を追加してください。端点は parse_set や求解 API で構築してください。</p>
 <h3>v0.5 からの移行</h3>
 <p>証明記録は <code>sushiki/2</code> を維持します。新規の規則は order と logic です。<code>Goal</code> の直接構築では末尾の <code>..</code> で comparison と proposition を省略できます。<code>Given</code> の網羅的な match には Lower と Upper を追加してください。いずれも端点を含み、除外には Exclude を併用します。</p>
 <h3>v0.4 からの移行</h3>
@@ -465,9 +498,9 @@ assert s.prove_sum(f, sum, "n").verdict == s.Verdict.Proved</pre>
 <h3>v0.1 からの移行</h3>
 <p>既存の関数名を維持しています。<code>cancel</code> は部分約分の結果も返します。<code>Proof</code> の記録形式と <code>Given</code> の選択肢を拡張したため、直接の構造体生成と網羅的な match は見直してください。旧版の証明は再生成してください。</p>
 <h3>Shiki の形式検証が保証する範囲</h3>
-<p><code>shiki prove</code> で11関数の契約を検証しています。<code>linear_bounds.shiki</code> の次数加算・証明手順の参照先・除算で商の項を置く次数・偏微分時の指数の更新・二階微分方程式の特解の次数範囲・区間の結合条件は <code>--trust checked</code> で再検査します。<code>bounds.shiki</code> の格子点数・座標と、<code>coefficient_laws.shiki</code> の係数計算3個は Z3 を信頼する設定です。</p>
+<p><code>shiki prove</code> で13関数の契約を検証しています。<code>linear_bounds.shiki</code> の次数加算・証明手順の参照先・除算で商の項を置く次数・偏微分時の指数の更新・二階微分方程式の特解の次数範囲・区間の結合・整数の上限・分岐添字の条件は <code>--trust checked</code> で再検査します。<code>bounds.shiki</code> の格子点数・座標と、<code>coefficient_laws.shiki</code> の係数計算3個は Z3 を信頼する設定です。</p>
 <p>微分・原始関数の係数では分子の絶対値と正の分母が 10,000 以下、除算の最高次係数ではそれぞれ 1,000 以下のとき、整数の組で分母の正値性と係数の関係を検証した関数を使います。範囲外は <code>std.exact.Rational</code> で厳密に計算します。この経路、係数列への変換、検査器全体、実行環境は形式検証の対象外です。</p>
-<p><a href="https://github.com/ks250206/sushiki/actions">CI の記録</a> には akashi による 1,000 試行、SymPy との 800 件の比較、ガイドのコード例、4 実行環境の比較が含まれます。<a href="https://github.com/ks250206/sushiki#検証">再現手順</a></p>
+<p><a href="https://github.com/ks250206/sushiki/actions">CI の記録</a> には akashi による 1,000 試行、SymPy との 1,000 件の比較、ガイドのコード例、4 実行環境の比較が含まれます。<a href="https://github.com/ks250206/sushiki#検証">再現手順</a></p>
 </section>
-<footer>sushiki v0.6.0　·　MIT　·　<a href="https://github.com/ks250206/sushiki/issues">不具合を報告</a>　·　<a href="#top">上へ ↑</a></footer>
+<footer>sushiki v0.7.0　·　MIT　·　<a href="https://github.com/ks250206/sushiki/issues">不具合を報告</a>　·　<a href="#top">上へ ↑</a></footer>
 </article></div></main></body></html>

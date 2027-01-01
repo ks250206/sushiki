@@ -75,4 +75,11 @@ fn main() effects { Console } {
     assert proof.verdict == s.Verdict.Proved
     assert s.verify(goal, s.load_proof(s.save_proof(proof).unwrap()).unwrap()) == s.Status.Valid
   }
+  let cubic = s.reduce_conditions("x^3 <= 2 & x != 0", "x").unwrap()
+  println(s.show_set(cubic))
+  for task in [s.implication_goal("x>0 & x<1", "x^2<x", "x", s.Given.Real), s.logic_goal("a&b&c&d&e&f&g&h&i", "i")] {
+    let pr = s.prove(task, 0).unwrap()
+    assert pr.verdict == s.Verdict.Proved
+    assert s.verify(task, s.load_proof(s.save_proof(pr).unwrap()).unwrap()) == s.Status.Valid
+  }
 }

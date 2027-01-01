@@ -50,3 +50,16 @@ pub fn joins(order: Int, right: Bool, left: Bool) -> Bool
 {
   if order < 0 { false } else if order > 0 { true } else { right || left }
 }
+
+// Strict/open endpoints matter when the first candidate equals the upper bound.
+pub fn within(order: Int, closed: Bool) -> Bool
+  requires order >= -1 && order <= 1
+  ensures result == (order < 0 || (order == 0 && closed))
+{
+  if order > 0 { false } else if order < 0 { true } else { closed }
+}
+pub fn valid_split(i: Int, n: Int) -> Bool
+  ensures result == (i >= 0 && i < n)
+{
+  if i < 0 { false } else { i < n }
+}

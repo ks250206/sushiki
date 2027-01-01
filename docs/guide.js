@@ -2,6 +2,8 @@ const el = (id) => document.getElementById(id);
 const matrix = "2, 1, 0\n1, 2, 1\n0, 1, 2";
 const setOps = ["union", "intersection", "difference", "complement"];
 const examples = {
+  conditions: ["x^3 <= 2 & x != 0"],
+  implies: ["x > 0 & x < 1", "x^2 < x"],
   inequality: ["x^2", "2"],
   order: ["x*(x-1)", "0", "x:int"],
   union: ["[0, 1) | (1, 2]", "{1, 3}"],
@@ -66,6 +68,7 @@ const isProof = () =>
   [
     "prove",
     "order",
+    "implies",
     "logic",
     "ode",
     "complex",
@@ -136,7 +139,9 @@ function select(op, args = examples[op]) {
   el("rhs").hidden = args[1] === undefined;
   right.required = !el("rhs").hidden && op !== "ode";
   right.placeholder = op === "ode" ? "空欄なら自動で解きます" : "";
-  el("hyp").hidden = !["prove", "ge", "simplify", "order"].includes(op);
+  el("hyp").hidden = !["prove", "ge", "simplify", "order", "implies"].includes(
+    op,
+  );
   el("records").hidden = !isProof();
   const mat = [
     "det",
@@ -195,6 +200,12 @@ function select(op, args = examples[op]) {
   }
   if (op === "inequality" || op === "order")
     el("lhs-label").textContent = "左辺（変数 x）";
+  if (op === "conditions" || op === "implies") {
+    el("lhs-label").textContent =
+      (op === "conditions" ? "条件" : "前提") +
+      "（変数 x、& はかつ、| はまたは、! は否定）";
+    el("rhs-label").textContent = "結論";
+  }
   if (op === "logic" || op === "truth") {
     el("lhs-label").textContent =
       (op === "logic" ? "前提" : "命題") + "（!、&、|、->、<-> が使えます）";
@@ -235,7 +246,10 @@ function run(data = "") {
     const [content, formula] = body.split("\n@@math@@\n");
     const [message, values] = content.split("\n@@plot@@\n");
     if (values) drawGraph(JSON.parse(values), inputs[2]);
-    if ((setOps.includes(op) || op === "inequality") && !message.includes("\n"))
+    if (
+      (setOps.includes(op) || op === "inequality" || op === "conditions") &&
+      !message.includes("\n")
+    )
       numberLine(message);
     if (record) {
       certificate = JSON.stringify(
@@ -428,6 +442,11 @@ function showSteps(steps, formula) {
     if (tex && window.katex) typeset(li, tex);
     else
       li.textContent = step
+        .replace(/^SAT variables = /, "SAT の変数数　")
+        .replace(/^closed branches = /, "反例がないことを確認した分岐数　")
+        .replace(/^no admissible counterexample in /, "仮定を満たす反例なし　")
+        .replace(/^excluded = /, "定義域からの除外　")
+        .replace(/^holds = /, "成立範囲　")
         .replace(/^assignments = /, "真偽の組み合わせ　")
         .replace(/^premise true = /, "前提が真になる組み合わせ　")
         .replace(

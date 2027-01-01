@@ -233,6 +233,10 @@ print(f"{len(v5)} complex, special function and ODE comparisons passed")
 # Compare exact sets, including excluded points and irrational endpoints.
 def parse_region(text):
     def endpoint(s):
+        if s.startswith("root("):
+            raw, index = s[5:-1].split('#')
+            poly = sum(sp.Rational(v)*x**i for i, v in enumerate(raw.split(';')))
+            return sp.real_roots(poly)[int(index)]
         return sp.sympify(s, locals={'inf': sp.oo})
     spans = []
     for part in text.split(" | "):
@@ -278,3 +282,51 @@ for (op, a, b, c, expected), out in zip(v6, results, strict=True):
     else:
         assert parse_region(out) == expected, (a, b, c, out, expected)
 print(f"{len(v6)} set, inequality and logic comparisons passed")
+
+# Real algebraic endpoints and compound predicates. Preserve exclusions
+# separately from algebraic simplification of the input.
+v7 = []
+for k in range(1, 21):
+    third = sp.real_root(k, 3)
+    bounded = sp.Interval.open(-k, k)
+    v7.extend([
+        ('inequality', 'x^3', str(k), '<=', sp.Interval(-sp.oo, third)),
+        ('inequality', f'x^4-{2*k+1}*x^2+{k*(k+1)}', '0', '<=',
+         sp.Union(sp.Interval(-sp.sqrt(k+1), -sp.sqrt(k)), sp.Interval(sp.sqrt(k), sp.sqrt(k+1)))),
+        ('inequality', f'sqrt(x+{k})', str(k), '<', sp.Interval.Ropen(-k, k*k-k)),
+        ('inequality', f'abs(x-{k})', 'x', '<=', sp.Interval(sp.Rational(k,2),sp.oo)),
+        ('inequality', f'(x^3-{k})/(x^3-{k})', '1', '==', sp.S.Reals-sp.FiniteSet(third)),
+        ('conditions', f'!(1/(x-{k})>0)', '', 'real',
+         sp.Interval.open(-sp.oo, k)),
+        ('order', f'(x-{k})*(x-{k+1})', '0', '>=;x:int',
+         sp.Interval.open(k, k+1).intersect(sp.S.Integers)==sp.S.EmptySet),
+        ('order', 'x^3', str(k), '!=;x:rat',
+         sp.solveset(x**3-k,x,domain=sp.S.Rationals)==sp.S.EmptySet),
+        ('conditions', f'x>{-k} & x<{k} & x!=0', '', 'real', bounded-sp.FiniteSet(0)),
+        ('implies', f'x>{-k} & x<{k}', f'x^2<{k*k-1}', 'real',
+         sp.reduce_inequalities([x>-k,x<k,x**2>=k*k-1],x)==sp.false),
+    ])
+replay = r'''
+import {calculate,evaluate} from './docs/engine.mjs'
+import fs from 'node:fs'
+for (const {inputs,proof} of JSON.parse(fs.readFileSync('validation/fixtures/v06.json'))) {
+  const out=evaluate(...inputs,JSON.stringify(proof))
+  if(!out.includes('再検査に成功'))throw Error([inputs,out])
+}
+console.log(JSON.stringify(JSON.parse(process.argv[1]).map(args=>{
+  const out=calculate(...args)
+  if(['implies','order'].includes(args[0])){
+    const data=out.split('\n@@proof@@\n')[1]
+    if(!data||evaluate(...args,data)!==out)throw Error([args,out])
+  }
+  return out.split('\n')[0]
+})))
+'''
+results=json.loads(subprocess.check_output(['node','--input-type=module','-e',replay,
+    json.dumps([row[:4] for row in v7])]))
+for (op,a,b,c,expected), out in zip(v7,results,strict=True):
+    if op in ('implies','order'):
+        assert out == ('証明成立' if expected else '反例あり'), (op,a,b,c,out,expected)
+    else:
+        assert parse_region(out)==expected, (op,a,b,c,out,expected)
+print(f"{len(v7)} algebraic, domain and implication comparisons and v0.6 replay passed")

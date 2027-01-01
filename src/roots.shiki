@@ -16,9 +16,10 @@ fn derivative(p: Array[Rational]) -> Array[Rational] {
   }
   d
 }
-fn chain(p: Array[Rational]) -> Array[Array[Rational]] {
+fn chain(p: Array[Rational]) -> Array[Array[Rational]] { signed_chain(p, derivative(p)) }
+fn signed_chain(p: Array[Rational], v: Array[Rational]) -> Array[Array[Rational]] {
   let mut a = p
-  let mut b = derivative(a)
+  let mut b = v
   let mut parts = [a]
   while b != [q(0)] {
     parts = parts.push(b)
@@ -62,7 +63,7 @@ fn split(parts: Array[Array[Rational]], a: Rational, b: Rational, va: Int, vb: I
   let left = split(parts, a, c, va, vc, depth + 1)?
   Ok(left.concat(split(parts, c, b, vc, vb, depth + 1)?))
 }
-fn intervals(p: Array[Rational]) -> Result[Array[Root], String] {
+pub fn intervals(p: Array[Rational]) -> Result[Array[Root], String] {
   if p.len() == 1 {
     return Ok([])
   }
@@ -147,4 +148,58 @@ pub fn solve_set(e: Expr, x: String) -> Result[SolutionSet, String] {
     return Ok(Empty)
   }
   Ok(Algebraic(result))
+}
+
+// One simple real zero of a monic square-free polynomial, in ascending order.
+pub struct RealRoot {
+  pub coeff: Array[Rational],
+  pub index: Int,
+  pub lo: Rational,
+  pub hi: Rational,
+}
+pub fn square_free(p: Array[Rational]) -> Array[Rational] {
+  monic(divide(p, common(p, derivative(p))).0)
+}
+// For a monic polynomial with denominator L every rational zero is k/L.
+// Refine until the open isolator contains at most one such candidate.
+pub fn rational_point(t: RealRoot) -> Result[Option[Rational], String] {
+  let mut scale = q(1)
+  for c in t.coeff {
+    let d = c.denominator()
+    scale = scale * (d / scale.numerator().gcd(d).unwrap()).to_rational()
+  }
+  let mut a = t.lo
+  let mut b = t.hi
+  let side = sign(evaluate(t.coeff, a))
+  for k in 0..<256 {
+    if (b - a) * scale <= q(1) {
+      let v = a * scale
+      let mut m = (v.numerator() / v.denominator()).to_rational()
+      if m <= v { m = m + q(1) }
+      let z = m / scale
+      if z < b && evaluate(t.coeff, z) == q(0) {
+        return Ok(Some(z))
+      }
+      return Ok(None)
+    }
+    let c = (a + b) / q(2)
+    let s = sign(evaluate(t.coeff, c))
+    if s == 0 {
+      return Ok(Some(c))
+    }
+    if s == side { a = c } else { b = c }
+  }
+  Err("rational root isolation budget")
+}
+// Sturm-Tarski query on one isolated root. The variation difference is
+// sign(g(root)), including zero when different polynomials share that root.
+pub fn sign_at(t: RealRoot, g: Array[Rational]) -> Int {
+  let d = derivative(t.coeff)
+  let mut product: Array[Rational] = []
+  for k in 0..<(d.len() + g.len() - 1) { product = product.push(q(0)) }
+  for i in 0..<d.len() {
+    for j in 0..<g.len() { product[i + j] = product[i + j] + d[i] * g[j] }
+  }
+  let seq = signed_chain(t.coeff, divide(trim(product), t.coeff).1)
+  changes(seq, t.lo) - changes(seq, t.hi)
 }
