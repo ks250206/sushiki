@@ -1,0 +1,188 @@
+import sets
+import expr.{Expr, q, int, sub, pow, add}
+import std.exact.{Rational}
+import sets.{RealSet, Edge, empty_set, real_line, interval, radical, difference, intersection, set_union, complement, compare}
+import poly
+import roots
+import context
+import context.{Given, Domain, domain, validate}
+
+// Regions are disjoint. Points outside all three regions are undefined.
+struct Signs { pos: RealSet, neg: RealSet, zero: RealSet }
+fn constant(v: Rational) -> Signs {
+  let all = real_line()
+  let none = empty_set()
+  Signs { pos: if v > q(0) { all } else { none }, neg: if v < q(0) { all } else { none }, zero: if v == q(0) { all } else { none } }
+}
+fn product(a: Signs, b: Signs, divide: Bool) -> Signs {
+  let pos = set_union(intersection(a.pos, b.pos), intersection(a.neg, b.neg))
+  let neg = set_union(intersection(a.pos, b.neg), intersection(a.neg, b.pos))
+  let mut zero = intersection(a.zero, set_union(b.pos, b.neg))
+  if !divide { zero = set_union(zero, intersection(b.zero, set_union(a.pos, set_union(a.neg, a.zero)))) }
+  Signs { pos, neg, zero }
+}
+fn linear(root: Edge) -> Signs {
+  Signs { pos: interval(root, Edge.PlusInfinity, false, false), neg: interval(Edge.MinusInfinity, root, false, false), zero: interval(root, root, true, true) }
+}
+fn polynomial(p: Array[Rational], x: String) -> Result[Signs, String] {
+  if p.len() > 33 {
+    return Err("inequality degree budget")
+  }
+  if p.len() == 1 {
+    return Ok(constant(p[0]))
+  }
+  let lead = constant(p[p.len() - 1])
+  if p.len() == 2 {
+    return Ok(product(lead, linear(Edge.Value(-p[0] / p[1])), false))
+  }
+  if p.len() == 3 {
+    let h = -p[1] / (q(2) * p[2])
+    let r = h * h - p[0] / p[2]
+    if r < q(0) {
+      return Ok(lead)
+    }
+    let a = linear(radical(h, r, false)?)
+    let b = linear(radical(h, r, true)?)
+    return Ok(product(lead, product(a, b, false), false))
+  }
+  if let Some(v) = poly.rational_root(p) {
+    let rest = poly.divide(p, [-v, q(1)]).0
+    return Ok(product(linear(Edge.Value(v)), polynomial(rest, x)?, false))
+  }
+  // A failed rational root search does not exclude irrational real roots.
+  let chart = roots.sign_chart(poly.from_coeff(p, x), x)?
+  if chart.roots.is_empty() {
+    return Ok(lead)
+  }
+  Err("unsupported algebraic boundary")
+}
+fn signs(e: Expr, x: String) -> Result[Signs, String] {
+  match e {
+    Expr.Mul(a, b) => product_rule(a, b, x, false),
+    Expr.Div(a, b) => product_rule(a, b, x, true),
+    Expr.Pow(a, n) if n >= -4096 && n <= 4096 => {
+      let t = signs(a, x)?
+      if n == 0 {
+        return Ok(Signs { pos: set_union(t.zero, set_union(t.pos, t.neg)), neg: empty_set(), zero: empty_set() })
+      }
+      let z = if n < 0 { empty_set() } else { t.zero }
+      if n % 2 == 0 {
+        return Ok(Signs { pos: set_union(t.pos, t.neg), neg: empty_set(), zero: z })
+      }
+      Ok(Signs { zero: z, ..t })
+    },
+    Expr.Call("abs", a) => {
+      let t = signs(a, x)?
+      Ok(Signs { pos: set_union(t.pos, t.neg), neg: empty_set(), zero: t.zero })
+    },
+    _ => {
+      let (n, d) = poly.fraction(e)
+      let u = polynomial(poly.coefficients(n, x)?, x)?
+      if d == int(1) {
+        return Ok(u)
+      }
+      Ok(product(u, polynomial(poly.coefficients(d, x)?, x)?, true))
+    },
+  }
+}
+fn product_rule(a: Expr, b: Expr, x: String, divide: Bool) -> Result[Signs, String] {
+  Ok(product(signs(a, x)?, signs(b, x)?, divide))
+}
+fn delta(a: Expr, b: Expr, x: String) -> Result[Signs, String] {
+  if let Expr.Call("abs", t) = a {
+    if let Expr.Num(c) = b {
+      let v = if c >= q(0) { sub(pow(t, 2), Expr.Num(c * c)) } else { add(pow(t, 2), int(1)) }
+      return signs(v, x)
+    }
+  }
+  if let Expr.Call("abs", t) = b {
+    if let Expr.Num(c) = a {
+      let d = delta(b, a, x)?
+      return Ok(Signs { pos: d.neg, neg: d.pos, zero: d.zero })
+    }
+  }
+  signs(sub(a, b), x)
+}
+fn select(s: Signs, op: String) -> Result[RealSet, String] {
+  match op {
+    ">" => Ok(s.pos), "<" => Ok(s.neg), ">=" => Ok(set_union(s.pos, s.zero)),
+    "<=" => Ok(set_union(s.neg, s.zero)), "==" => Ok(s.zero), "!=" => Ok(set_union(s.pos, s.neg)),
+    _ => Err("unknown comparison"),
+  }
+}
+pub fn solve_inequality(a: Expr, op: String, b: Expr, x: String) -> Result[RealSet, String] {
+  if x == "" {
+    return Err("expected variable")
+  }
+  select(delta(a, b, x)?, op)
+}
+
+pub enum Truth { Always, Never, Mixed, Undefined }
+
+// Least integer in the half-line with finite left endpoint e.
+// floor(base) +/- floor(sqrt(r)) differs from e by less than two.
+fn first_integer(e: Edge, closed: Bool) -> Rational {
+  let mut n = match e {
+    Edge.Value(v) => context.ceil(v),
+    Edge.Surd(b, r, plus) => {
+      let k = (r.numerator() / r.denominator()).isqrt().unwrap().to_rational()
+      -context.ceil(-b) + (if plus { k } else { -k }) - q(1)
+    },
+    _ => q(0),
+  }
+  while compare(Edge.Value(n), e) < 0 || (!closed && compare(Edge.Value(n), e) == 0) { n = n + q(1) }
+  n
+}
+fn inhabited(s: RealSet, d: Domain) -> Bool {
+  for t in s.spans {
+    if t.lo == Edge.MinusInfinity || t.hi == Edge.PlusInfinity {
+      return true
+    }
+    if d.integral {
+      let k = compare(Edge.Value(first_integer(t.lo, t.left)), t.hi)
+      if k < 0 || (k == 0 && t.right) {
+        return true
+      }
+    } else {
+      if !d.rational || compare(t.lo, t.hi) < 0 {
+        return true
+      }
+      if let Edge.Value(v) = t.lo {
+        return true
+      }
+    }
+  }
+  false
+}
+pub fn decision(a: Expr, op: String, b: Expr, x: String, h: Given) -> Result[(Truth, Array[String]), String] {
+  let _ = validate(h)?
+  if x == "" {
+    return Err("expected variable")
+  }
+  let d = domain(h, x)
+  let lo = match d.lo { Some(v) => Edge.Value(v), None => Edge.MinusInfinity }
+  let hi = match d.hi { Some(v) => Edge.Value(v), None => Edge.PlusInfinity }
+  let mut allowed = interval(lo, hi, true, true)
+  for v in d.excluded { allowed = difference(allowed, sets.singleton(v)) }
+  let s = delta(a, b, x)?
+  let yes = select(s, op)?
+  let defined = set_union(s.pos, set_union(s.neg, s.zero))
+  let holes = difference(allowed, defined)
+  let no = difference(intersection(allowed, defined), yes)
+  let field = if d.integral { "Z" } else if d.rational { "Q" } else { "R" }
+  let lines = [x + " in " + field + " intersect " + sets.show_set(allowed), "solution over R = " + sets.show_set(yes), "undefined in bounds = " + sets.show_set(holes), "counterexamples = " + field + " intersect " + sets.show_set(no)]
+  if inhabited(holes, d) {
+    return Ok((Undefined, lines))
+  }
+  if !inhabited(no, d) {
+    return Ok((Always, lines))
+  }
+  if !inhabited(intersection(allowed, yes), d) {
+    return Ok((Never, lines))
+  }
+  Ok((Mixed, lines))
+}
+pub fn ask(a: Expr, op: String, b: Expr, x: String, h: Given) -> Result[Truth, String] {
+  let (t, _) = decision(a, op, b, x, h)?
+  Ok(t)
+}

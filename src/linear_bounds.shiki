@@ -42,3 +42,11 @@ pub fn forcing_degree(n: Int, a: Int, b: Int) -> Int
 {
   if b != 0 { n } else if a != 0 { n + 1 } else { n + 2 }
 }
+
+// Closedness is relevant only at the shared endpoint of two intervals.
+pub fn joins(order: Int, right: Bool, left: Bool) -> Bool
+  requires order >= -1 && order <= 1
+  ensures result == (order > 0 || (order == 0 && (right || left)))
+{
+  if order < 0 { false } else if order > 0 { true } else { right || left }
+}

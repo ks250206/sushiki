@@ -188,9 +188,9 @@ import { calculate, evaluate } from './docs/engine.mjs'
 const tests = JSON.parse(process.argv[1])
 console.log(JSON.stringify(tests.map(([op,a,b,c])=>{
     const result = calculate(op,a,b,c)
-    if (op==='complex' || op==='ode') {
+    if (['complex', 'ode', 'logic'].includes(op)) {
         const record = result.split('\n@@proof@@\n')[1]
-        if (!record || !result.startsWith('証明成立') || evaluate(op,a,b,c,record)!==result)
+        if (!record || (op !== 'logic' && !result.startsWith('証明成立')) || evaluate(op,a,b,c,record)!==result)
             throw Error([op,a,b,c,result])
     }
     return result
@@ -229,3 +229,52 @@ for (op, a, b, c, expected), out in zip(v5, results, strict=True):
             result = sp.diff(result, x)
         assert sp.simplify(result-expected) == 0, (a,result,expected)
 print(f"{len(v5)} complex, special function and ODE comparisons passed")
+
+# Compare exact sets, including excluded points and irrational endpoints.
+def parse_region(text):
+    def endpoint(s):
+        return sp.sympify(s, locals={'inf': sp.oo})
+    spans = []
+    for part in text.split(" | "):
+        if part == '{}':
+            continue
+        if part.startswith('{'):
+            spans.append(sp.FiniteSet(endpoint(part[1:-1])))
+        else:
+            lo, hi = part[1:-1].split(', ')
+            spans.append(sp.Interval(endpoint(lo), endpoint(hi),
+                                     left_open=part[0]=='(', right_open=part[-1]==')'))
+    return sp.Union(*spans)
+
+
+v6 = []
+for k in range(1, 17):
+    a = sp.Interval(-k, k, right_open=True)
+    b = sp.Union(sp.FiniteSet(-k), sp.Interval.open(0, k+1))
+    for op, expected in [('union', a | b), ('intersection', a & b), ('difference', a-b)]:
+        v6.append((op, f'[-{k},{k})', f'{{-{k}}} | (0,{k+1})', 'real', expected))
+    v6.append(('complement', f'[-{k},{k})', '', 'real', sp.S.Reals-a))
+    for eq, source, op, rhs in [
+            (x**2 <= k, 'x^2', '<=', k),
+            ((x+k)/(x-k) > 0, f'(x+{k})/(x-{k})', '>', 0),
+            ((x-1)**2 >= k, '(x-1)^2', '>=', k),
+            (sp.Abs(2*x+1) < k, 'abs(2*x+1)', '<', k)]:
+        v6.append(('inequality', source, str(rhs), op,
+                   sp.solve_univariate_inequality(eq, x, relational=False)))
+
+p, q, r = sp.symbols('p q r')
+premises = [('p & (p -> q)', p & (p >> q)), ('p | q', p | q),
+            ('p & !p', p & ~p), ('p <-> q', sp.Equivalent(p, q))]
+claims = [('q', q), ('p -> q', p >> q), ('!r', ~r)]
+for left, premise in premises:
+    for right, claim in claims:
+        v6.append(('logic', left, right, 'real', sp.satisfiable(premise & ~claim) is False))
+
+results = json.loads(subprocess.check_output(['node', '--input-type=module', '-e', js,
+    json.dumps([row[:4] for row in v6])]))
+for (op, a, b, c, expected), out in zip(v6, results, strict=True):
+    if op == 'logic':
+        assert out.startswith('証明成立' if expected else '反例あり'), (a, b, out)
+    else:
+        assert parse_region(out) == expected, (a, b, c, out, expected)
+print(f"{len(v6)} set, inequality and logic comparisons passed")

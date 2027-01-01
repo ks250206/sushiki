@@ -5,7 +5,7 @@ import std.exact
 pub enum Given {
   Real, Nonnegative(String), Nonzero(String), Positive(String), Negative(String),
   Nonpositive(String), Integer(String), Natural(String), RationalValue(String),
-  Interval(String, Rational, Rational), Exclude(String, Rational), All(Array[Given]),
+  Lower(String, Rational), Upper(String, Rational), Interval(String, Rational, Rational), Exclude(String, Rational), All(Array[Given]),
 }
 pub struct Domain {
   pub x: String,
@@ -29,15 +29,15 @@ fn flatten(h: Given) -> Array[Given] {
 fn name(f: Given) -> String {
   match f {
     Nonnegative(x) => x, Nonzero(x) => x, Positive(x) => x, Negative(x) => x, Nonpositive(x) => x,
-    Integer(x) => x, Natural(x) => x, RationalValue(x) => x, Interval(x, _, _) => x, Exclude(x, _) => x, _ => "",
+    Integer(x) => x, Natural(x) => x, RationalValue(x) => x, Lower(x, _) => x, Upper(x, _) => x, Interval(x, _, _) => x, Exclude(x, _) => x, _ => "",
   }
 }
 pub fn domain(h: Given, x: String) -> Domain {
   let mut d = Domain { x, .. }
   for f in flatten(h) {
     if name(f) != x { continue }
-    let low = match f { Positive(_) => Some(q(0)), Nonnegative(_) => Some(q(0)), Natural(_) => Some(q(0)), Interval(_, a, _) => Some(a), _ => None }
-    let high = match f { Negative(_) => Some(q(0)), Nonpositive(_) => Some(q(0)), Interval(_, _, a) => Some(a), _ => None }
+    let low = match f { Positive(_) => Some(q(0)), Nonnegative(_) => Some(q(0)), Natural(_) => Some(q(0)), Lower(_, a) => Some(a), Interval(_, a, _) => Some(a), _ => None }
+    let high = match f { Negative(_) => Some(q(0)), Nonpositive(_) => Some(q(0)), Upper(_, a) => Some(a), Interval(_, _, a) => Some(a), _ => None }
     if let Some(a) = low { if a >= d.lo.unwrap_or(a) { d.lo = Some(a) } }
     if let Some(a) = high { if a <= d.hi.unwrap_or(a) { d.hi = Some(a) } }
     let omit = match f { Positive(_) => Some(q(0)), Negative(_) => Some(q(0)), Nonzero(_) => Some(q(0)), Exclude(_, a) => Some(a), _ => None }
@@ -50,7 +50,7 @@ pub fn domain(h: Given, x: String) -> Domain {
 pub fn accepts(d: Domain, t: Rational) -> Bool {
   t >= d.lo.unwrap_or(t) && t <= d.hi.unwrap_or(t) && !d.excluded.contains(t) && (!d.integral || t.denominator() == exact.bigint_from_int(1))
 }
-fn ceil(x: Rational) -> Rational {
+pub fn ceil(x: Rational) -> Rational {
   let v = (x.numerator() / x.denominator()).to_rational()
   if v < x { v + q(1) } else { v }
 }

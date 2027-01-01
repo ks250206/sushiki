@@ -364,7 +364,7 @@ fn divisors(n: Int) -> Array[Int] {
 }
 // Enumerate a bounded subset of the rational-root theorem candidates.
 // Failure to split is never interpreted as absence of real roots.
-fn rational_root(a: Array[Rational]) -> Option[Rational] {
+pub fn rational_root(a: Array[Rational]) -> Option[Rational] {
   if a[0] == q(0) {
     return Some(q(0))
   }

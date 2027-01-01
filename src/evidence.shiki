@@ -1,3 +1,5 @@
+import order
+import logic
 import complex
 import calculus
 import ode.{IVP}
@@ -19,6 +21,8 @@ pub enum Verdict { Proved, Disproved, Conditional, Unknown }
 pub enum Status { Valid, Invalid, Unsupported, BudgetExceeded }
 pub struct Goal {
   pub kind: String,
+  pub comparison: String = "",
+  pub proposition: Option[(String, String)] = None,
   pub lhs: Expr,
   pub rhs: Expr,
   pub given: Given = Given.Real,
@@ -56,6 +60,8 @@ fn tree(e: Expr) -> String {
 fn endpoint(t: Option[Rational]) -> String { match t { Some(v) => v.format(), None => "*" } }
 pub fn target(g: Goal) -> String {
   let mut key = field(g.kind) + field(g.variable) + field(g.start.to_string()) + tree(g.lhs) + tree(g.rhs)
+  if g.kind == "order" { key += field(g.comparison) }
+  if let Some((a, b)) = g.proposition { key += field(a) + field(b) }
   if let Some(v) = g.ivp {
     for n in [v.a, v.b, v.y0, v.dy0] { key += field(n.to_string()) }
   }
@@ -482,6 +488,30 @@ pub fn apply_rule(g: Goal, rule: String, points: Array[String]) -> Result[Proof,
   if g.kind != "division" && (g.divisor != None || g.remainder != None) {
     return Err("unexpected division fields")
   }
+  if (g.kind != "order" && g.comparison != "") || (g.kind != "logic" && g.proposition != None) {
+    return Err("unexpected relation data")
+  }
+  if g.kind == "logic" && rule == "logic" {
+    if g.lhs != int(0) || g.rhs != int(0) || g.given != Given.Real {
+      return Err("invalid propositional goal")
+    }
+    let (a, b) = g.proposition.ok_or("missing proposition")?
+    let (valid, lines) = logic.check_logic(a, b)?
+    if valid {
+      return Ok(record(g, rule, lines, []))
+    }
+    return Ok(rejected(g, rule, lines))
+  }
+  if g.kind == "order" && rule == "order" {
+    let (result, lines) = order.decision(g.lhs, g.comparison, g.rhs, g.variable, g.given)?
+    if result == order.Truth.Undefined {
+      return Err("undefined under assumptions: " + lines[2])
+    }
+    if result == order.Truth.Always {
+      return Ok(record(g, rule, lines, []))
+    }
+    return Ok(rejected(g, rule, lines))
+  }
   if ["derivative", "primitive", "division", "definite", "complex", "ode"].contains(g.kind) {
     if g.given != Given.Real || g.variable == "" || g.kind != rule {
       return Err("expected an unconditional polynomial goal")
@@ -552,7 +582,7 @@ pub fn apply_rule(g: Goal, rule: String, points: Array[String]) -> Result[Proof,
 }
 
 pub fn verify(g: Goal, p: Proof) -> Status {
-  if p.version != 2 || !["identity", "trig", "absolute", "poly", "fraction", "positive", "witness", "induction", "derivative", "primitive", "division", "definite", "complex", "ode"].contains(p.rule) {
+  if p.version != 2 || !["logic", "order", "identity", "trig", "absolute", "poly", "fraction", "positive", "witness", "induction", "derivative", "primitive", "division", "definite", "complex", "ode"].contains(p.rule) {
     return Unsupported
   }
   if validate(g.given).is_err() || p.target != target(g) {

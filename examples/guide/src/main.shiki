@@ -66,4 +66,13 @@ fn main() effects { Console } {
   assert cert.verdict == s.Verdict.Proved
   assert s.verify(ode, s.load_proof(s.save_proof(cert).unwrap()).unwrap()) == s.Status.Valid
   println(s.show(y))
+  let region = s.solve_inequality(s.parse("x^2").unwrap(), "<=", s.int(2), "x").unwrap()
+  println(s.show_set(s.difference(region, s.parse_set("{0}").unwrap())))
+  let bound = s.relation_goal(s.parse("x*(x-1)").unwrap(), ">=", s.int(0), "x", s.Given.Integer("x"))
+  let implication = s.logic_goal("p & (p -> q)", "q")
+  for goal in [bound, implication] {
+    let proof = s.prove(goal, 0).unwrap()
+    assert proof.verdict == s.Verdict.Proved
+    assert s.verify(goal, s.load_proof(s.save_proof(proof).unwrap()).unwrap()) == s.Status.Valid
+  }
 }

@@ -1,0 +1,170 @@
+pub enum Formula {
+  Atom(String), Constant(Bool), Not(Formula), And(Formula, Formula),
+  Or(Formula, Formula), Implies(Formula, Formula), Iff(Formula, Formula),
+}
+pub struct TruthTable {
+  pub names: Array[String],
+  pub rows: Array[Array[Bool]],
+  pub results: Array[Bool],
+}
+fn letter(c: Char) -> Bool {
+  c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+}
+fn lex(text: String) -> Result[Array[String], String] {
+  if text.len() > 2048 {
+    return Err("logic input budget")
+  }
+  let cs: Array[Char] = text.chars().collect()
+  let mut out: Array[String] = []
+  let mut i = 0
+  while i < cs.len() {
+    let c = cs[i]
+    i += 1
+    if [' ', '\n', '\t', '\r'].contains(c) { continue }
+    let mut word = c.to_string()
+    if letter(c) {
+      while i < cs.len() && (letter(cs[i]) || (cs[i] >= '0' && cs[i] <= '9')) {
+        word += cs[i].to_string()
+        i += 1
+      }
+    } else if c == '<' && i + 1 < cs.len() && cs[i] == '-' && cs[i + 1] == '>' {
+      word = "<->"
+      i += 2
+    } else if c == '-' && i < cs.len() && cs[i] == '>' {
+      word = "->"
+      i += 1
+    } else if !['!', '&', '|', '(', ')'].contains(c) {
+      return Err("invalid logic token")
+    }
+    if out.len() >= 128 {
+      return Err("logic token budget")
+    }
+    out = out.push(word)
+  }
+  Ok(out)
+}
+// Split at the weakest outer connective. Implication associates to the right.
+fn parse_range(ts: Array[String], a: Int, b: Int, depth: Int) -> Result[Formula, String] {
+  if a >= b {
+    return Err("missing operand")
+  }
+  if depth > 32 {
+    return Err("logic depth budget")
+  }
+  let mut level = 0
+  let mut cut = -1
+  let mut rank = 5
+  for i in a..<b {
+    if ts[i] == "(" { level += 1 }
+    if ts[i] == ")" { level -= 1 }
+    if level < 0 {
+      return Err("unexpected )")
+    }
+    if level != 0 { continue }
+    let k = match ts[i] { "<->" => 1, "->" => 2, "|" => 3, "&" => 4, _ => 5 }
+    if k < rank || (k == rank && k != 2 && k != 5) {
+      rank = k
+      cut = i
+    }
+  }
+  if level != 0 {
+    return Err("missing )")
+  }
+  if cut >= 0 {
+    let u = parse_range(ts, a, cut, depth + 1)?
+    let v = parse_range(ts, cut + 1, b, depth + 1)?
+    return Ok(match rank { 1 => Iff(u, v), 2 => Implies(u, v), 3 => Or(u, v), _ => And(u, v) })
+  }
+  if ts[a] == "!" {
+    return Ok(Not(parse_range(ts, a + 1, b, depth + 1)?))
+  }
+  if ts[a] == "(" && ts[b - 1] == ")" {
+    return parse_range(ts, a + 1, b - 1, depth + 1)
+  }
+  if b != a + 1 {
+    return Err("expected connective")
+  }
+  Ok(match ts[a] { "true" => Constant(true), "false" => Constant(false), _ => Atom(ts[a]) })
+}
+pub fn parse_logic(text: String) -> Result[Formula, String] {
+  let ts = lex(text)?
+  parse_range(ts, 0, ts.len(), 0)
+}
+fn atoms(f: Formula) -> Array[String] {
+  match f {
+    Atom(v) => [v], Constant(_) => [], Not(a) => atoms(a),
+    And(a, b) => atoms(a).concat(atoms(b)), Or(a, b) => atoms(a).concat(atoms(b)),
+    Implies(a, b) => atoms(a).concat(atoms(b)), Iff(a, b) => atoms(a).concat(atoms(b)),
+  }
+}
+fn value(f: Formula, names: Array[String], row: Array[Bool]) -> Bool {
+  match f {
+    Atom(v) => {
+      for i in 0..<names.len() { if names[i] == v {
+        return row[i]
+      }
+      }
+      false
+    },
+    Constant(t) => t, Not(a) => !value(a, names, row),
+    And(a, b) => value(a, names, row) && value(b, names, row),
+    Or(a, b) => value(a, names, row) || value(b, names, row),
+    Implies(a, b) => !value(a, names, row) || value(b, names, row),
+    Iff(a, b) => value(a, names, row) == value(b, names, row),
+  }
+}
+pub fn truth_table(f: Formula) -> Result[TruthTable, String] {
+  let mut names: Array[String] = []
+  let mut count = 1
+  for v in atoms(f) {
+    if names.contains(v) { continue }
+    if names.len() >= 8 {
+      return Err("truth table budget: 8 variables")
+    }
+    names = names.push(v)
+    count *= 2
+  }
+  names = names.sorted()
+  let mut rows: Array[Array[Bool]] = []
+  let mut results: Array[Bool] = []
+  for i in 0..<count {
+    let mut row: Array[Bool] = []
+    let mut step = count
+    for v in names {
+      step = step / 2
+      row = row.push((i / step) % 2 == 1)
+    }
+    rows = rows.push(row)
+    results = results.push(value(f, names, row))
+  }
+  Ok(TruthTable { names, rows, results })
+}
+pub fn satisfiable(f: Formula) -> Result[Bool, String] {
+  let t = truth_table(f)?
+  Ok(t.results.contains(true))
+}
+pub fn entails(a: Formula, b: Formula) -> Result[Bool, String] {
+  let t = truth_table(Implies(a, b))?
+  Ok(!t.results.contains(false))
+}
+pub fn check_logic(left: String, right: String) -> Result[(Bool, Array[String]), String] {
+  let a = parse_logic(left)?
+  let b = parse_logic(right)?
+  let t = truth_table(Implies(a, b))?
+  let mut n = 0
+  let mut witness: Array[String] = []
+  let mut valid = true
+  for i in 0..<t.rows.len() {
+    let row = t.rows[i]
+    if value(a, t.names, row) { n += 1 }
+    if !t.results[i] && valid {
+      valid = false
+      for j in 0..<t.names.len() { witness = witness.push(t.names[j] + "=" + row[j].to_string()) }
+    }
+  }
+  let mut lines = ["assignments = " + t.rows.len().to_string(), "premise true = " + n.to_string()]
+  if !valid { lines = lines.push("counterexample: " + if witness.is_empty() { "true -> false" } else { witness.join(", ") }) }
+  else if n == 0 { lines = lines.push("vacuous: unsatisfiable premise") }
+  else { lines = lines.push("conclusion true whenever premise holds") }
+  Ok((valid, lines))
+}

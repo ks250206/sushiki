@@ -24,11 +24,17 @@ fn assumptions(raw: String) -> Result[s.Given, String] {
         }
         items = items.push(fact)
       }
-    } else if let Some(x) = w.strip_suffix(">=0") { items = items.push(s.Given.Nonnegative(x)) }
-    else if let Some(x) = w.strip_suffix("<=0") { items = items.push(s.Given.Nonpositive(x)) }
-    else if let Some(x) = w.strip_suffix(">0") { items = items.push(s.Given.Positive(x)) }
-    else if let Some(x) = w.strip_suffix("<0") { items = items.push(s.Given.Negative(x)) }
-    else {
+    } else if let Some((x, t)) = w.split_once(">=") {
+      items = items.push(s.Given.Lower(x, exact.rational(t)?))
+    } else if let Some((x, t)) = w.split_once("<=") {
+      items = items.push(s.Given.Upper(x, exact.rational(t)?))
+    } else if let Some((x, t)) = w.split_once(">") {
+      let v = exact.rational(t)?
+      items = items.push(s.Given.Lower(x, v)).push(s.Given.Exclude(x, v))
+    } else if let Some((x, t)) = w.split_once("<") {
+      let v = exact.rational(t)?
+      items = items.push(s.Given.Upper(x, v)).push(s.Given.Exclude(x, v))
+    } else {
       return Err("unsupported assumption: " + w)
     }
   }
@@ -38,6 +44,9 @@ fn assumptions(raw: String) -> Result[s.Given, String] {
 }
 
 fn axis(raw: String) -> String { if raw == "real" || raw == "" { "x" } else { raw } }
+fn logic_tex(t: String) -> String {
+  t.replace("_", "\\_").replace("<->", "\\leftrightarrow ").replace("->", "\\to ").replace("&", "\\land ").replace("|", "\\lor ").replace("!", "\\neg ")
+}
 fn equation(g: s.Goal) -> String {
   let a = s.latex(g.lhs)
   let b = s.latex(g.rhs)
@@ -55,6 +64,11 @@ fn equation(g: s.Goal) -> String {
     },
     "sum" => "\\sum_{n=" + g.start.to_string() + "}^{N} (" + a + ") \\stackrel{?}{=} " + s.latex(s.subs(g.rhs, "n", s.symbol("N"))),
     "division" => a + " \\stackrel{?}{=} (" + s.latex(g.divisor.unwrap()) + ")(" + b + ") + " + s.latex(g.remainder.unwrap()),
+    "logic" => {
+      let (l, r) = g.proposition.unwrap()
+      logic_tex(l) + " \\models " + logic_tex(r)
+    },
+    "order" => a + " " + match g.comparison { ">=" => "\\ge", "<=" => "\\le", "!=" => "\\ne", "==" => "=", _ => g.comparison } + " " + b,
     "ge" => a + " \\ge " + b,
     _ => a + " \\stackrel{?}{=} " + b,
   }
@@ -88,6 +102,10 @@ fn evidence(mode: String, a: s.Expr, b: s.Expr, raw: String, data: String) -> Re
   } else {
     s.Goal { lhs: a, rhs: b, kind, given: h, start, variable: if polynomial { axis(raw) } else { "n" }, .. }
   }
+  replay(g, data, polynomial)
+}
+fn replay(g: s.Goal, data: String, polynomial: Bool) -> Result[String, String] {
+  let kind = g.kind
   let p = if data == "" { s.prove(g, 128)? } else { s.load_proof(data)? }
   if p.verdict == s.Verdict.Unknown && data == "" {
     return Ok("判定不能\n" + p.steps.join("\n"))
@@ -105,7 +123,7 @@ fn evidence(mode: String, a: s.Expr, b: s.Expr, raw: String, data: String) -> Re
     s.Verdict.Conditional => "条件付き", s.Verdict.Unknown => "判定不能",
   }
   let mut lines = [title, "再検査に成功"]
-  if kind == "ode" { lines = lines.push("y = " + s.show(b)) }
+  if kind == "ode" { lines = lines.push("y = " + s.show(g.rhs)) }
   for i in 0..<p.steps.len() { lines = lines.push((i + 1).to_string() + ". " + p.steps[i]) }
   Ok(lines.join("\n") + "\n@@math@@\n" + equation(g) + "\n@@proof@@\n" + s.save_proof(p)?)
 }
@@ -169,7 +187,35 @@ fn compute(mode: String, left: String, right: String, raw: String, data: String)
   if mode == "latex" {
     return Ok(display(s.parse_latex(left)?))
   }
+  if mode == "logic" {
+    return replay(s.logic_goal(left, right), data, false)
+  }
+  if mode == "truth" {
+    let t = s.truth_table(s.parse_logic(left)?)?
+    let mut lines = [t.names.join("  ") + "  | 結果"]
+    for i in 0..<t.rows.len() {
+      let mut row: Array[String] = []
+      for v in t.rows[i] { row = row.push(if v { "1" } else { "0" }) }
+      lines = lines.push(row.join("  ") + "  | " + if t.results[i] { "1" } else { "0" })
+    }
+    return Ok(lines.join("\n"))
+  }
+  if mode == "complement" {
+    return Ok(s.show_set(s.complement(s.parse_set(left)?)))
+  }
+  if ["union", "intersection", "difference"].contains(mode) {
+    let u = s.parse_set(left)?
+    let v = s.parse_set(right)?
+    return Ok(s.show_set(match mode { "union" => s.set_union(u, v), "intersection" => s.intersection(u, v), _ => s.difference(u, v) }))
+  }
   let a = s.parse(left)?
+  if mode == "inequality" {
+    return Ok(s.show_set(s.solve_inequality(a, raw, s.parse(right)?, "x")?))
+  }
+  if mode == "order" {
+    let (op, facts) = raw.split_once(";").ok_or("比較記号と仮定を指定してください")?
+    return replay(s.relation_goal(a, op, s.parse(right)?, "x", assumptions(facts)?), data, false)
+  }
   if mode == "ode" {
     let y = if right.trim() == "" { s.ode_second(parse_ivp(raw)?, a, "x")? } else { s.parse(right)? }
     return evidence(mode, a, y, raw, data)

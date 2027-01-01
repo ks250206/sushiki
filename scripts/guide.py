@@ -10,7 +10,7 @@ def read(path):
 
 lib = read('src/lib.shiki')
 exports = re.findall(r'pub import (\w+)\.\{([^}]+)\}', lib)
-groups = dict(ode="二階線形微分方程式",complex="複素数",expr="式の構築と評価",syntax="入力と表示",poly="多項式と求解",
+groups = dict(sets="実数集合",order="不等式と仮定推論",logic="命題論理",ode="二階線形微分方程式",complex="複素数",expr="式の構築と評価",syntax="入力と表示",poly="多項式と求解",
               calculus="微積分と解析",matrix="行列",proof="証明探索と帰納法", context="仮定と条件付き簡約", evidence="命題・記録・再検査",
               series="局所級数", roots="実根の分離と符号表")
 sections = []

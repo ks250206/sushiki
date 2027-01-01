@@ -48,6 +48,8 @@ pub fn prove(g: Goal, budget: Int) -> Result[Proof, String] {
   }
   let rules = match g.kind {
     "eq" => ["identity", "trig", "poly", "fraction", "absolute"],
+    "logic" => ["logic"],
+    "order" => ["order"],
     "ge" => ["positive"],
     "sum" => ["induction"],
     "derivative" => ["derivative"],
@@ -188,4 +190,17 @@ pub fn ode_goal(ivp: IVP, forcing: Expr, candidate: Expr, x: String) -> Goal {
 }
 pub fn prove_ode(ivp: IVP, forcing: Expr, candidate: Expr, x: String) -> Proof {
   attempt(ode_goal(ivp, forcing, candidate, x))
+}
+
+pub fn logic_goal(premise: String, claim: String) -> Goal {
+  Goal { kind: "logic", lhs: int(0), rhs: int(0), proposition: Some((premise, claim)), .. }
+}
+pub fn prove_logic(premise: String, claim: String) -> Proof {
+  attempt(logic_goal(premise, claim))
+}
+pub fn relation_goal(a: Expr, op: String, b: Expr, x: String, h: Given) -> Goal {
+  Goal { kind: "order", lhs: a, rhs: b, variable: x, given: h, comparison: op, .. }
+}
+pub fn prove_relation(a: Expr, op: String, b: Expr, x: String, h: Given) -> Proof {
+  attempt(relation_goal(a, op, b, x, h))
 }

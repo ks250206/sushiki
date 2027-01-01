@@ -1,6 +1,15 @@
 const el = (id) => document.getElementById(id);
 const matrix = "2, 1, 0\n1, 2, 1\n0, 1, 2";
+const setOps = ["union", "intersection", "difference", "complement"];
 const examples = {
+  inequality: ["x^2", "2"],
+  order: ["x*(x-1)", "0", "x:int"],
+  union: ["[0, 1) | (1, 2]", "{1, 3}"],
+  intersection: ["(-inf, 3]", "[0, inf)"],
+  difference: ["[-2, 3]", "{0} | (1, 2]"],
+  complement: ["(-1, 1) | {2}"],
+  logic: ["p & (p -> q)", "q"],
+  truth: ["(p -> q) <-> (!p | q)"],
   ode: ["0", ""],
   rect: ["(1+2*I)/(3-I)"],
   complex: ["(x+I*y)*(x-I*y)", "x^2+y^2"],
@@ -56,6 +65,8 @@ const odeFields = ["ode-a", "ode-b", "ode-y", "ode-dy"];
 const isProof = () =>
   [
     "prove",
+    "order",
+    "logic",
     "ode",
     "complex",
     "ge",
@@ -75,7 +86,9 @@ function parameter() {
   if (mode.value === "sum") return el("startAt").value;
   if (mode.value === "division")
     return [el("quotient").value, el("remainder").value].join(";");
-  return given.value === "custom" ? el("facts").value : given.value;
+  if (mode.value === "inequality") return el("op").value;
+  const h = given.value === "custom" ? el("facts").value : given.value;
+  return mode.value === "order" ? el("op").value + ";" + h : h;
 }
 let worker, timer, certificate;
 function reset() {
@@ -101,6 +114,8 @@ function select(op, args = examples[op]) {
     el(id).required = op === "ode";
     el(id).disabled = op !== "ode";
   });
+  el("relation").hidden = !["order", "inequality"].includes(op);
+  el("op").value = op === "order" ? ">=" : "<=";
   left.value = args[0];
   el("axis").value = "x";
   el("calculus-fields").hidden = !calculus.includes(op);
@@ -121,7 +136,7 @@ function select(op, args = examples[op]) {
   el("rhs").hidden = args[1] === undefined;
   right.required = !el("rhs").hidden && op !== "ode";
   right.placeholder = op === "ode" ? "空欄なら自動で解きます" : "";
-  el("hyp").hidden = !["prove", "ge", "simplify"].includes(op);
+  el("hyp").hidden = !["prove", "ge", "simplify", "order"].includes(op);
   el("records").hidden = !isProof();
   const mat = [
     "det",
@@ -174,6 +189,17 @@ function select(op, args = examples[op]) {
       series: "次数（0〜64）",
       limit: "x が近づく整数",
     }[op] ?? "右辺";
+  if (setOps.includes(op)) {
+    el("lhs-label").textContent = "集合 A（区間や有限集合を | で結合）";
+    el("rhs-label").textContent = "集合 B";
+  }
+  if (op === "inequality" || op === "order")
+    el("lhs-label").textContent = "左辺（変数 x）";
+  if (op === "logic" || op === "truth") {
+    el("lhs-label").textContent =
+      (op === "logic" ? "前提" : "命題") + "（!、&、|、->、<-> が使えます）";
+    el("rhs-label").textContent = "結論";
+  }
   run();
 }
 function run(data = "") {
@@ -209,6 +235,8 @@ function run(data = "") {
     const [content, formula] = body.split("\n@@math@@\n");
     const [message, values] = content.split("\n@@plot@@\n");
     if (values) drawGraph(JSON.parse(values), inputs[2]);
+    if ((setOps.includes(op) || op === "inequality") && !message.includes("\n"))
+      numberLine(message);
     if (record) {
       certificate = JSON.stringify(
         { format: "sushiki/2", inputs, proof: JSON.parse(record) },
@@ -228,6 +256,14 @@ function run(data = "") {
       const solution = lines[2].slice(4);
       el("plot-solution").hidden = false;
       el("plot-solution").onclick = () => select("plot", [solution, "0, 8"]);
+    }
+    if (op === "truth" && lines[0] !== "エラー") {
+      const rows = lines.map((line) => line.trim().split(/ +/));
+      const widths = rows[0].map((v) => v.length);
+      output.textContent = rows
+        .map((row) => row.map((v, i) => v.padEnd(widths[i])).join("  "))
+        .join("\n");
+      return;
     }
     const canRender =
       lines.length === 2 &&
@@ -281,6 +317,7 @@ form.oninput = () => {
   output.textContent = "実行すると結果が表示されます。";
 };
 mode.onchange = () => select(mode.value);
+el("op").onchange = () => run();
 given.onchange = () => run();
 el("axis").onchange = () => run();
 function chooseLemma() {
@@ -391,6 +428,22 @@ function showSteps(steps, formula) {
     if (tex && window.katex) typeset(li, tex);
     else
       li.textContent = step
+        .replace(/^assignments = /, "真偽の組み合わせ　")
+        .replace(/^premise true = /, "前提が真になる組み合わせ　")
+        .replace(
+          /^vacuous: unsatisfiable premise/,
+          "前提が常に偽のため含意が成立します",
+        )
+        .replace(
+          /^conclusion true whenever premise holds/,
+          "前提が真のとき、結論は必ず真です",
+        )
+        .replace(/^counterexample: /, "反例　")
+        .replace(/^x in /, "仮定　x ∈ ")
+        .replace(/^solution over R = /, "実数解　")
+        .replace(/^undefined in bounds = /, "指定区間内の未定義点　")
+        .replace(/^counterexamples = /, "反例の集合　")
+        .replace(" intersect ", " ∩ ")
         .replace(/^difference = /, "差 = ")
         .replace(/^integral = /, "積分値 = ")
         .replace(/^partial = /, "偏導関数 = ")
@@ -472,4 +525,97 @@ function drawGraph(samples, range) {
   note.textContent =
     "401 点の近似表示です。未定義の点や急な変化では線を切り、外れ値を省く場合があります。";
   graph.append(canvas, note);
+}
+
+// Spacing encodes endpoint order only. Never round algebraic endpoints to floats.
+function numberLine(text) {
+  if (text === "{}") {
+    math.textContent = "∅　空集合";
+    return;
+  }
+  const points = new Set();
+  const spans = text.split(" | ").map((part) => {
+    const [a, b = a] = part.slice(1, -1).split(", ");
+    points.add(a);
+    points.add(b);
+    return [a, b, part[0] !== "(", part.at(-1) !== ")"];
+  });
+  const labels = [...points].filter((x) => x !== "-inf" && x !== "inf");
+  if (labels.length > 12 || labels.some((x) => x.length > 28)) return;
+  const stride = Math.max(42, ...labels.map((x) => x.length * 8 + 18));
+  const w = Math.max(
+    el("graph").parentElement.clientWidth - 46,
+    240,
+    (labels.length + 1) * stride,
+  );
+  const x = (t) =>
+    t === "-inf"
+      ? 10
+      : t === "inf"
+        ? w - 10
+        : ((labels.indexOf(t) + 1) * w) / (labels.length + 1);
+  const box = el("graph");
+  box.hidden = false;
+  box.style.overflow = "auto";
+  function item(tag, attrs, parent = box) {
+    const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+    for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+    parent.append(node);
+    return node;
+  }
+  const svg = item("svg", {
+    viewBox: "0 0 " + w + " 74",
+    width: "100%",
+    "aria-hidden": true,
+  });
+  svg.style.minWidth = Math.max(240, (labels.length + 1) * stride) + "px";
+  const green = "#116046";
+  item("path", { d: "M5 26H" + (w - 5), stroke: "#82978c" }, svg);
+  for (const [a, b, l, r] of spans) {
+    item(
+      "line",
+      { x1: x(a), x2: x(b), y1: 26, y2: 26, stroke: green, "stroke-width": 4 },
+      svg,
+    );
+    for (const [v, closed] of [
+      [a, l],
+      [b, r],
+    ]) {
+      if (v === "-inf" || v === "inf") {
+        const d = v === "inf" ? -9 : 9;
+        item(
+          "path",
+          { d: "M" + x(v) + " 26l" + d + " -7v14Z", fill: green },
+          svg,
+        );
+      } else
+        item(
+          "circle",
+          {
+            cx: x(v),
+            cy: 26,
+            r: 5,
+            stroke: green,
+            "stroke-width": 2,
+            fill: closed ? green : "white",
+          },
+          svg,
+        );
+    }
+  }
+  for (const t of labels)
+    item(
+      "text",
+      {
+        x: x(t),
+        y: 54,
+        "text-anchor": "middle",
+        "font-size": 13,
+        "font-family": "monospace",
+      },
+      svg,
+    ).textContent = t;
+  const note = document.createElement("small");
+  note.textContent = "○ 含まない　● 含む　端点は順序に沿って等間隔に表示";
+  box.append(note);
 }

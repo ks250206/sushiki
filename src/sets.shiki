@@ -1,0 +1,228 @@
+import std.exact
+import std.exact.{Rational}
+import expr.{Expr, q, sqrt}
+import linear_bounds
+
+// The finite radical endpoint represents base +/- sqrt(radicand).
+pub enum Edge { MinusInfinity, PlusInfinity, Value(Rational), Surd(Rational, Rational, Bool) }
+pub struct Span { pub lo: Edge, pub hi: Edge, pub left: Bool, pub right: Bool }
+pub struct RealSet { pub spans: Array[Span] }
+
+pub fn empty_set() -> RealSet { RealSet { spans: [] } }
+pub fn real_line() -> RealSet { interval(MinusInfinity, PlusInfinity, false, false) }
+pub fn radical(base: Rational, rad: Rational, positive: Bool) -> Result[Edge, String] {
+  if rad < q(0) {
+    return Err("negative radicand")
+  }
+  if let Expr.Num(t) = sqrt(Expr.Num(rad)) {
+    return Ok(Value(if positive { base + t } else { base - t }))
+  }
+  Ok(Surd(base, rad, positive))
+}
+fn sign(t: Rational) -> Int { if t < q(0) { -1 } else if t > q(0) { 1 } else { 0 } }
+// Sign of a+b*sqrt(c). Only square when the two summands have opposite signs.
+fn one(a: Rational, b: Rational, c: Rational) -> Int {
+  if b == q(0) || c == q(0) {
+    return sign(a)
+  }
+  if a == q(0) || sign(a) == sign(b) {
+    return sign(b)
+  }
+  sign(a) * sign(a * a - b * b * c)
+}
+fn parts(t: Edge) -> (Rational, Rational, Rational) {
+  match t {
+    Value(v) => (v, q(0), q(0)),
+    Surd(a, r, pos) => (a, if pos { q(1) } else { q(-1) }, r),
+    _ => (q(0), q(0), q(0)),
+  }
+}
+pub fn compare(a: Edge, b: Edge) -> Int {
+  if a == b {
+    return 0
+  }
+  if a == MinusInfinity || b == PlusInfinity {
+    return -1
+  }
+  if a == PlusInfinity || b == MinusInfinity {
+    return 1
+  }
+  let (p, u, r) = parts(a)
+  let (t, v, s) = parts(b)
+  let d = p - t
+  let first = one(d, u, r)
+  let second = if s == q(0) { 0 } else { sign(v) }
+  if first != second {
+    return if first < second { -1 } else { 1 }
+  }
+  if first == 0 {
+    return 0
+  }
+  first * one(d * d + u * u * r - v * v * s, q(2) * d * u, r)
+}
+pub fn interval(lo: Edge, hi: Edge, left: Bool, right: Bool) -> RealSet {
+  let k = compare(lo, hi)
+  if k > 0 || lo == PlusInfinity || hi == MinusInfinity || (k == 0 && !(left && right)) {
+    return empty_set()
+  }
+  RealSet { spans: [Span { lo, hi, left: left && lo != MinusInfinity, right: right && hi != PlusInfinity }] }
+}
+pub fn singleton(t: Rational) -> RealSet { interval(Value(t), Value(t), true, true) }
+pub fn member(s: RealSet, x: Rational) -> Bool {
+  for p in s.spans {
+    let a = compare(Value(x), p.lo)
+    let b = compare(Value(x), p.hi)
+    if (a > 0 || (a == 0 && p.left)) && (b < 0 || (b == 0 && p.right)) {
+      return true
+    }
+  }
+  false
+}
+fn append(xs: Array[Span], t: Span) -> Array[Span] {
+  if xs.is_empty() {
+    return xs.push(t)
+  }
+  let i = xs.len() - 1
+  let s = xs[i]
+  if !linear_bounds.joins(compare(s.hi, t.lo), s.right, t.left) {
+    return xs.push(t)
+  }
+  let k = compare(s.hi, t.hi)
+  let left = s.left || (compare(s.lo, t.lo) == 0 && t.left)
+  let hi = if k < 0 { t.hi } else { s.hi }
+  let right = if k < 0 { t.right } else { s.right || (k == 0 && t.right) }
+  let mut out = xs
+  out[i] = Span { lo: s.lo, hi, left, right }
+  out
+}
+// All constructors and operations return disjoint intervals in increasing order.
+pub fn set_union(a: RealSet, b: RealSet) -> RealSet {
+  let mut i = 0
+  let mut j = 0
+  let mut out: Array[Span] = []
+  while i < a.spans.len() || j < b.spans.len() {
+    let mut take = j == b.spans.len()
+    if !take && i < a.spans.len() {
+      let k = compare(a.spans[i].lo, b.spans[j].lo)
+      take = k < 0 || (k == 0 && a.spans[i].left)
+    }
+    if take {
+      out = append(out, a.spans[i])
+      i += 1
+    } else {
+      out = append(out, b.spans[j])
+      j += 1
+    }
+  }
+  RealSet { spans: out }
+}
+pub fn complement(a: RealSet) -> RealSet {
+  let mut last = MinusInfinity
+  let mut closed = false
+  let mut out: Array[Span] = []
+  for s in a.spans {
+    out = out.concat(interval(last, s.lo, closed, !s.left).spans)
+    last = s.hi
+    closed = !s.right
+  }
+  RealSet { spans: out.concat(interval(last, PlusInfinity, closed, false).spans) }
+}
+pub fn intersection(a: RealSet, b: RealSet) -> RealSet {
+  complement(set_union(complement(a), complement(b)))
+}
+pub fn difference(a: RealSet, b: RealSet) -> RealSet { complement(set_union(complement(a), b)) }
+pub fn subset(a: RealSet, b: RealSet) -> Bool { difference(a, b).spans.is_empty() }
+pub fn finite_set(values: Array[Rational]) -> RealSet {
+  let mut out = empty_set()
+  for t in values { out = set_union(out, singleton(t)) }
+  out
+}
+pub fn edge_text(t: Edge) -> String {
+  match t {
+    MinusInfinity => "-inf", PlusInfinity => "inf", Value(v) => v.format(),
+    Surd(a, r, pos) => {
+      let offset = if a == q(0) { if pos { "" } else { "-" } } else { a.format() + (if pos { "+" } else { "-" }) }
+      offset + "sqrt(" + r.format() + ")"
+    },
+  }
+}
+pub fn show_set(s: RealSet) -> String {
+  if s.spans.is_empty() {
+    return "{}"
+  }
+  let mut pieces: Array[String] = []
+  for t in s.spans {
+    let lo = edge_text(t.lo)
+    if compare(t.lo, t.hi) == 0 { pieces = pieces.push("{" + lo + "}") }
+    else {
+      let l = if t.left { "[" } else { "(" }
+      let r = if t.right { "]" } else { ")" }
+      pieces = pieces.push(l + lo + ", " + edge_text(t.hi) + r)
+    }
+  }
+  pieces.join(" | ")
+}
+fn parse_edge(raw: String) -> Result[Edge, String] {
+  let t = raw.trim()
+  if t == "-inf" {
+    return Ok(MinusInfinity)
+  }
+  if t == "inf" || t == "+inf" {
+    return Ok(PlusInfinity)
+  }
+  if let Some((prefix, tail)) = t.split_once("sqrt(") {
+    let r = exact.rational(tail.strip_suffix(")").ok_or("missing )")?)?
+    if prefix == "" || prefix == "-" {
+      return radical(q(0), r, prefix == "")
+    }
+    let positive = prefix.ends_with("+")
+    let a = prefix.strip_suffix(if positive { "+" } else { "-" }).ok_or("expected + or -")?
+    return radical(exact.rational(a)?, r, positive)
+  }
+  Ok(Value(exact.rational(t)?))
+}
+pub fn parse_set(text: String) -> Result[RealSet, String] {
+  if text.len() > 8192 {
+    return Err("set input budget")
+  }
+  let mut out = empty_set()
+  let mut count = 0
+  for piece in text.split("|") {
+    let p = piece.trim()
+    if let Some(a) = p.strip_prefix("{") {
+      let body = a.strip_suffix("}").ok_or("missing }")?
+      if body.trim() == "" { continue }
+      for t in body.split(",") {
+        count += 1
+        if count > 128 {
+          return Err("set size budget")
+        }
+        let v = parse_edge(t)?
+        if v == MinusInfinity || v == PlusInfinity {
+          return Err("infinite point")
+        }
+        out = set_union(out, interval(v, v, true, true))
+      }
+    } else {
+      count += 1
+      if count > 128 {
+        return Err("set size budget")
+      }
+      let left = p.starts_with("[")
+      let right = p.ends_with("]")
+      let inner = p.strip_prefix(if left { "[" } else { "(" }).ok_or("expected interval")?
+      let raw = inner.strip_suffix(if right { "]" } else { ")" }).ok_or("missing interval delimiter")?
+      let (a, b) = raw.split_once(",").ok_or("expected two endpoints")?
+      let lo = parse_edge(a)?
+      let hi = parse_edge(b)?
+      if compare(lo, hi) > 0 || lo == PlusInfinity || hi == MinusInfinity {
+        return Err("reversed interval")
+      }
+      if (lo == MinusInfinity && left) || (hi == PlusInfinity && right) {
+        return Err("open infinite endpoints required")
+      }
+      out = set_union(out, interval(lo, hi, left, right))
+    }
+  }
+  Ok(out)
+}
