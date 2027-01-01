@@ -56,6 +56,7 @@ fn equation(g: s.Goal) -> String {
       let v = g.ivp.unwrap()
       "\\begin{aligned} y'' + (" + v.a.to_string() + ")y' + (" + v.b.to_string() + ")y &= " + a + " \\\\ y(0) &= " + v.y0.to_string() + " \\\\ y'(0) &= " + v.dy0.to_string() + " \\\\ y(x) &= " + b + "\\end{aligned}"
     },
+    "piecewise" => "f(x) \\stackrel{?}{=} " + b,
     "derivative" => "\\frac{\\partial}{\\partial " + x + "}(" + a + ") \\stackrel{?}{=} " + b,
     "primitive" => "\\frac{\\partial}{\\partial " + x + "}(" + b + ") \\stackrel{?}{=} " + a,
     "definite" => {
@@ -195,6 +196,28 @@ fn matrix_text(rows: Array[Array[s.Expr]]) -> (String, String) {
   }
   (lines.join("; "), "\\begin{pmatrix}" + tex.join("\\\\") + "\\end{pmatrix}")
 }
+fn limit_text(r: Result[s.Limit, String]) -> String {
+  match r {
+    Ok(s.Limit.Finite(e)) => s.show(e),
+    Ok(s.Limit.MinusInfinity) => "-∞",
+    Ok(s.Limit.PlusInfinity) => "+∞",
+    Err(msg) => "判定不能（" + msg + "）",
+  }
+}
+fn automatic(raw: String, left: String, right: String, data: String) -> Result[String, String] {
+  let mut book: Array[s.Lemma] = []
+  for row in raw.replace(";", "\n").split("\n") {
+    if row.trim() == "" { continue }
+    if book.len() >= 16 {
+      return Err("補題は16個までです")
+    }
+    let (l, r) = row.split_once("=").ok_or("補題は 左辺 = 右辺 の形式です")?
+    let goal = s.Goal { kind: "eq", lhs: s.parse(l.trim())?, rhs: s.parse(r.trim())?, .. }
+    let name = "L" + (book.len() + 1).to_string()
+    book = s.register_lemma(book, name, goal, s.prove(goal, 128)?)?
+  }
+  return replay(s.using_goal(book, s.parse(left)?, s.parse(right)?, s.Given.Real)?, data, false)
+}
 fn compute(mode: String, left: String, right: String, raw: String, data: String) -> Result[String, String] {
   if ["det", "inverse", "charpoly", "rref", "rank", "lu", "diagonalize", "eigenvectors"].contains(mode) {
     return matrix(mode, left)
@@ -258,7 +281,42 @@ fn compute(mode: String, left: String, right: String, raw: String, data: String)
     let v = s.parse_set(right)?
     return Ok(s.show_set(match mode { "union" => s.set_union(u, v), "intersection" => s.intersection(u, v), _ => s.difference(u, v) }))
   }
+  if mode == "using" {
+    return automatic(raw, left, right, data)
+  }
+  if mode == "piecewise" {
+    return replay(s.piece_goal(left, s.parse(right)?, "x", assumptions(raw)?), data, false)
+  }
+  if mode == "piece" || mode == "pieceint" {
+    let f = s.parse_piecewise(left, "x")?
+    if mode == "pieceint" {
+      let (a, b) = right.split_once(",").ok_or("下端, 上端 を指定してください")?
+      return Ok(display(s.piece_integral(f, exact.rational(a.trim())?, exact.rational(b.trim())?)?))
+    }
+    let c = exact.rational(right.trim())?
+    let v = match s.piece_value(f, c) { Ok(e) => s.show(e), Err(msg) => "未定義（" + msg + "）" }
+    return Ok("定義域 " + s.show_set(f.domain) + "\nf(" + right.trim() + ") = " + v + "\n左極限 = " + limit_text(s.piece_limit(f, c, true)) + "\n右極限 = " + limit_text(s.piece_limit(f, c, false)))
+  }
   let a = s.parse(left)?
+  if mode == "domainint" {
+    let r = s.integrate_domain(a, "x")?
+    return Ok(s.show(r.value) + " + C\n定義域 " + s.show_set(r.domain))
+  }
+  if mode == "sides" {
+    if right.trim() == "inf" || right.trim() == "-inf" {
+      return Ok(limit_text(s.limit_infinity(a, "x", right.trim() == "-inf")))
+    }
+    let c = exact.rational(right.trim())?
+    return Ok("左極限 = " + limit_text(s.limit_at(a, "x", c, true)) + "\n右極限 = " + limit_text(s.limit_at(a, "x", c, false)))
+  }
+  if mode == "laurent" {
+    let (t, n) = right.split_once(",").ok_or("中心, 最高次数 を指定してください")?
+    let c = exact.rational(t.trim())?
+    let r = s.laurent(a, "x", c, n.trim().to_int().ok_or("次数は整数で指定してください")?)?
+    let base = s.sub(s.symbol("x"), s.Expr.Num(c))
+    let k = r.remainder_order.to_string()
+    return Ok(s.show(r.value) + " + O((" + s.show(base) + ")^" + k + ")\n" + s.latex(r.value) + " + O((" + s.latex(base) + ")^{" + k + "})")
+  }
   if mode == "periodic" || (mode == "solve" && (left.trim().starts_with("sin(") || left.trim().starts_with("cos(") || left.trim().starts_with("tan("))) {
     let target = if mode == "periodic" { s.parse(right)? } else { s.int(0) }
     let families = s.periodic_terms(s.solve_periodic(a, target, "x")?, "n")

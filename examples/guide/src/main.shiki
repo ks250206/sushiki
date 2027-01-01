@@ -95,4 +95,16 @@ fn main() effects { Console } {
     assert record.verdict == s.Verdict.Proved
     assert s.verify(example, s.load_proof(s.save_proof(record).unwrap()).unwrap()) == s.Status.Valid
   }
+
+  let inv = s.parse("1/(1+x^2)").unwrap()
+  let anti = s.integrate_domain(inv, "x").unwrap()
+  assert s.prove_primitive(inv, anti.value, "x").verdict == s.Verdict.Proved
+  println(s.show(anti.value))
+  let branch = s.piece_goal("x<0: -x; else: x", s.parse("abs(x)").unwrap(), "x", s.Given.Real)
+  let via = s.using_goal(book, s.call("abs", a), s.call("abs", b), s.Given.Real).unwrap()
+  for goal in [branch, via] {
+    let record = s.prove(goal, 128).unwrap()
+    assert record.verdict == s.Verdict.Proved
+    assert s.verify(goal, s.load_proof(s.save_proof(record).unwrap()).unwrap()) == s.Status.Valid
+  }
 }

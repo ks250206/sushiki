@@ -1,0 +1,110 @@
+import expr.{Expr, int, q, add, neg, subs}
+import poly
+import syntax
+import sets.{Edge, RealSet, member, intersection, interval, real_line, empty_set, set_union, difference, subset, compare, show_set}
+import order
+import context.{Given}
+import calculus
+import std.exact.{Rational}
+
+pub struct Branch { pub active: RealSet, pub value: Expr }
+pub struct Piecewise { pub variable: String, pub branches: Array[Branch], pub domain: RealSet }
+
+// Only points known to make a guard false advance to the next guard.
+// A hole in the chosen value also cannot fall through to a later branch.
+pub fn piecewise(rows: Array[(String, Expr)], x: String) -> Result[Piecewise, String] {
+  if rows.is_empty() || rows.len() > 32 || x == "" {
+    return Err("expected 1 to 32 branches and a variable")
+  }
+  let mut remaining = real_line()
+  let mut domain = empty_set()
+  let mut branches: Array[Branch] = []
+  for i in 0..<rows.len() {
+    let (test, v) = rows[i]
+    let mut selected = remaining
+    if test.trim() == "else" {
+      if i + 1 != rows.len() {
+        return Err("else must be last")
+      }
+    } else {
+      let r = order.condition_regions(test, x)?
+      selected = intersection(remaining, r.yes)
+      remaining = intersection(remaining, r.no)
+    }
+    let (n, d) = poly.fraction(v)
+    let _ = poly.coefficients(n, x)?
+    let _ = poly.coefficients(d, x)?
+    let active = intersection(selected, order.solve_inequality(d, "!=", int(0), x)?)
+    if !active.spans.is_empty() {
+      branches = branches.push(Branch { active, value: v })
+      domain = set_union(domain, active)
+    }
+  }
+  Ok(Piecewise { variable: x, branches, domain })
+}
+pub fn parse_piecewise(raw: String, x: String) -> Result[Piecewise, String] {
+  if raw.len() > 8192 {
+    return Err("piecewise input budget")
+  }
+  let mut rows: Array[(String, Expr)] = []
+  for line in raw.replace(";", "\n").split("\n") {
+    if line.trim() == "" { continue }
+    let (test, v) = line.split_once(":").ok_or("expected condition: expression")?
+    rows = rows.push((test.trim(), syntax.parse(v.trim())?))
+  }
+  piecewise(rows, x)
+}
+pub fn piece_value(f: Piecewise, t: Rational) -> Result[Expr, String] {
+  for b in f.branches {
+    if member(b.active, t) {
+      return Ok(poly.simplify(subs(b.value, f.variable, Expr.Num(t))))
+    }
+  }
+  Err("undefined piecewise value")
+}
+pub fn piece_limit(f: Piecewise, t: Rational, left: Bool) -> Result[calculus.Limit, String] {
+  for b in f.branches {
+    for s in b.active.spans {
+      let lo = compare(s.lo, Edge.Value(t))
+      let hi = compare(s.hi, Edge.Value(t))
+      if (left && lo < 0 && hi >= 0) || (!left && lo <= 0 && hi > 0) {
+        return calculus.limit_at(b.value, f.variable, t, left)
+      }
+    }
+  }
+  Err("no branch on this side")
+}
+pub fn piece_integral(f: Piecewise, a: Rational, b: Rational) -> Result[Expr, String] {
+  if b < a {
+    return Ok(neg(piece_integral(f, b, a)?))
+  }
+  let window = interval(Edge.Value(a), Edge.Value(b), true, true)
+  if !subset(window, f.domain) {
+    return Err("gap in integration interval")
+  }
+  let mut out = int(0)
+  for row in f.branches {
+    for span in intersection(row.active, window).spans {
+      if compare(span.lo, span.hi) == 0 { continue }
+      let (lo, hi) = match (span.lo, span.hi) {
+        (Edge.Value(u), Edge.Value(v)) => (u, v),
+        _ => return Err("expected rational integration endpoints"),
+      }
+      out = add(out, calculus.definite_q(row.value, f.variable, lo, hi)?)
+    }
+  }
+  Ok(poly.simplify(out))
+}
+pub fn compare_pieces(f: Piecewise, g: Expr, h: Given) -> Result[(order.Truth, Array[String]), String] {
+  let mut yes = empty_set()
+  let mut no = empty_set()
+  let mut steps: Array[String] = []
+  for b in f.branches {
+    let matches = intersection(b.active, order.solve_inequality(b.value, "==", g, f.variable)?)
+    let different = intersection(b.active, order.solve_inequality(b.value, "!=", g, f.variable)?)
+    yes = set_union(yes, matches)
+    no = set_union(no, different)
+    steps = steps.push(show_set(b.active) + " : " + syntax.show(b.value) + " = " + syntax.show(g) + " on " + show_set(matches))
+  }
+  order.decide(order.Regions { yes, no, steps }, f.variable, h, true)
+}

@@ -1,7 +1,15 @@
 const el = (id) => document.getElementById(id);
 const matrix = "2, 1, 0\n1, 2, 1\n0, 1, 2";
 const setOps = ["union", "intersection", "difference", "complement"];
+const exampleRules = "sin(x)^2+cos(x)^2 = 1\n(x+1)^2 = x^2+2*x+1";
 const examples = {
+  using: ["abs((sin(x)^2+cos(x)^2)+(x+1)^2)", "abs(1+(x^2+2*x+1))"],
+  piece: ["x <= 0: 1\nelse: 2", "0"],
+  pieceint: ["x < 0: -x\nelse: x", "-2, 3"],
+  piecewise: ["x < 0: -x\nelse: x", "abs(x)"],
+  domainint: ["(x^2-1)/(x-1)"],
+  laurent: ["exp(x)/x^2", "0, 3"],
+  sides: ["1/(2*x-1)", "1/2"],
   eigenpair: ["0, 2\n1, 0", "sqrt(2); sqrt(2), 1"],
   polys: ["x+y+z-6\ny-x-1\nz^2-9", "x,y,z"],
   periodic: ["sin(2*x)", "1/2"],
@@ -80,10 +88,13 @@ const isProof = () =>
     "sum",
     "division",
     "derivative",
+    "piecewise",
+    "using",
     "primitive",
     "definite",
   ].includes(mode.value);
 function parameter() {
+  if (mode.value === "using") return el("rules").value;
   if (mode.value === "ode")
     return odeFields.map((id) => el(id).value).join(",");
   const x = el("axis").value;
@@ -115,6 +126,10 @@ function reset() {
 }
 function select(op, args = examples[op]) {
   mode.value = op;
+  el("rules-field").hidden = op !== "using";
+  el("rules").required = op === "using";
+  if (op === "using" && !el("rules").value) el("rules").value = exampleRules;
+  el("use-saved").disabled = lemmas.size === 0;
   el("ode-fields").hidden = op !== "ode";
   odeFields.forEach((id, i) => {
     el(id).value = [2, 5, 1, -1][i];
@@ -143,9 +158,14 @@ function select(op, args = examples[op]) {
   el("rhs").hidden = args[1] === undefined;
   right.required = !el("rhs").hidden && op !== "ode";
   right.placeholder = op === "ode" ? "空欄なら自動で解きます" : "";
-  el("hyp").hidden = !["prove", "ge", "simplify", "order", "implies"].includes(
-    op,
-  );
+  el("hyp").hidden = ![
+    "prove",
+    "ge",
+    "simplify",
+    "order",
+    "implies",
+    "piecewise",
+  ].includes(op);
   el("records").hidden = !isProof();
   const mat = [
     "det",
@@ -158,10 +178,15 @@ function select(op, args = examples[op]) {
     "eigenvectors",
     "diagonalize",
   ].includes(op);
-  left.rows = mat || op === "polys" ? 3 : 1;
+  left.rows =
+    mat || ["polys", "piece", "piecewise", "pieceint"].includes(op) ? 3 : 1;
   el("lhs-label").textContent = mat
     ? "行列（列はカンマ、行は改行で区切る）"
     : ({
+        piece: "条件分岐式 f(x)（1行に1つの条件と式）",
+        piecewise: "条件分岐式 f(x)（1行に1つの条件と式）",
+        pieceint: "条件分岐式 f(x)（1行に1つの条件と式）",
+        domainint: "有理式（変数 x）",
         sum: "各項 f(n)",
         ode: "右辺 f(x)（64次以下の多項式）",
         rect: "複素数（虚数単位は大文字の I）",
@@ -185,6 +210,11 @@ function select(op, args = examples[op]) {
       }[op] ?? (isProof() ? "左辺" : "数式"));
   el("rhs-label").textContent =
     {
+      piece: "評価点（有理数）",
+      piecewise: "比較する式",
+      pieceint: "積分区間（下端, 上端）",
+      laurent: "展開の中心, 最高次数",
+      sides: "近づく点（有理数、inf、-inf）",
       sum: "和の候補 F(n)",
       ode: "検査したい解 y(x)（任意）",
       special: "x の値（整数または小数）",
@@ -310,6 +340,9 @@ function run(data = "") {
       lines[0] !== "エラー" &&
       !isProof() &&
       ![
+        "domainint",
+        "sides",
+        "piece",
         "sign",
         "isolate",
         "solve",
@@ -361,6 +394,17 @@ mode.onchange = () => select(mode.value);
 el("op").onchange = () => run();
 given.onchange = () => run();
 el("axis").onchange = () => run();
+el("use-saved").onclick = () => {
+  el("rules").value = Array.from(
+    lemmas.values(),
+    (item) => item.inputs[1] + " = " + item.inputs[2],
+  ).join("\n");
+  run();
+};
+el("reset-rules").onclick = () => {
+  el("rules").value = exampleRules;
+  run();
+};
 function chooseLemma() {
   const item = lemmas.get(el("book").value);
   el("lemma-info").textContent = item

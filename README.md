@@ -44,11 +44,11 @@ fn main() effects { Console } {
 既存の Shiki プロジェクトに追加する場合は次を実行してください。
 
 ```sh
-shiki add sushiki --git https://github.com/ks250206/sushiki.git --tag v0.8.0
+shiki add sushiki --git https://github.com/ks250206/sushiki.git --tag v0.9.0
 shiki lock
 ```
 
-## v0.8.0 の主な機能
+## v0.9.0 の主な機能
 
 | 分野 | 対応内容 |
 | --- | --- |
@@ -59,9 +59,32 @@ shiki lock
 | 複素数 | 実部・虚部の分離、共役、絶対値、一次式と二次式の複素根 |
 | 特殊関数 | ガンマ関数、誤差関数・相補誤差関数、双曲線関数、ガウス関数の積分 |
 | 求解 | 方程式の実数解、三角関数の周期解、多変数の非線形連立方程式、Sturm 列による実根の分離と重複度、符号表、二分法 |
-| 解析 | 高階・偏微分、置換積分・部分積分と区間の特異点検査、左右極限、無限遠、64 次までの有理数係数の局所級数、定数係数の一次・二階線形微分方程式、収束条件付き片側ラプラス変換 |
+| 条件分岐 | 1変数の有理式、分岐点の値と左右極限、定義域、区間別の定積分、等式の証明 |
+| 解析 | 高階・偏微分、置換積分・部分積分と区間の特異点検査、有理数点での左右極限、無限遠、べき級数とローラン級数、定数係数の一次・二階線形微分方程式、収束条件付き片側ラプラス変換 |
 | 線形代数 | 行列式、逆行列、連立方程式、階数、簡約行階段形、特性多項式、実固有値、固有ベクトル、対角化、LU 分解、勾配・発散・回転 |
-| 証明 | 初等関数の偏微分と原始関数、固有対、複素恒等式、二階微分方程式の解と初期条件、多項式の偏微分・原始関数・定積分、補題の登録と再利用、複数の仮定、条件付き恒等式、平方完成・符号表、有限和の帰納法、望遠和、厳密な反例、JSON 証明記録の再検査 |
+| 証明 | 初等関数の偏微分と原始関数、固有対、複素恒等式、二階微分方程式の解と初期条件、多項式の偏微分・原始関数・定積分、補題の登録と自動適用、複数の仮定、条件付き恒等式、平方完成・符号表、有限和の帰納法、望遠和、厳密な反例、JSON 証明記録の再検査 |
+
+### v0.9 条件分岐、補題を使った自動証明、積分と級数
+
+[公式ガイド](https://ks250206.github.io/sushiki/#v09) · [Playground](https://ks250206.github.io/sushiki/#play)
+
+~~~shiki
+let f = s.parse("1/(x^2+1)").unwrap()
+let r = s.integrate_domain(f, "x").unwrap()
+assert r.value == s.atan(s.symbol("x"))
+assert s.prove_primitive(f, r.value, "x").verdict == s.Verdict.Proved
+
+let rows = "x < 0: -x; else: x"
+let goal = s.piece_goal(rows, s.parse("abs(x)").unwrap(), "x", s.Given.Real)
+let p = s.prove(goal, 128).unwrap()
+assert p.verdict == s.Verdict.Proved
+assert s.verify(goal, p) == s.Status.Valid
+~~~
+
+- `integrate_domain` は有理式の原始関数と元の定義域を返します。重複極、二次分母、指数関数と三角関数の積などに積分の範囲を広げました。
+- `laurent` は有理数を中心とする負のべきを含む級数を計算します。分母の零点の次数 k と指定次数 n に対して n + 2k ≤ 64 が必要です。`limit_at` は有理数点の片側極限を求めます。
+- `parse_piecewise` は最大32枝を先頭から判定します。条件や選ばれた式が未定義の点を定義域から除外します。
+- `using_goal` と `prove_using` は検査済みの等式を左から右に適用します。最大16補題、8段、128式まで探索します。見つからなければ判定不能です。証明形式は sushiki/2 を維持し、Goal に省略可能な facts を追加しました。
 
 ### v0.8 初等関数の微分と固有対を検査する
 
@@ -138,7 +161,7 @@ assert s.prove_definite(f,"x",0,2,value).verdict == s.Verdict.Proved
 
 - 従来の solve_system は2式・2変数、各式の全次数16以下で、代入や加減によって解を列挙できる場合に対応します。
 - LU 分解は有理数の正方行列、固有ベクトルと対角化は実固有値を有理数や二次の根号で列挙できる対応範囲が対象です。
-- [補題](https://ks250206.github.io/sushiki/#lemmas)は登録時と使用時に再検査します。仮定が同じ場合に一致する部分式を書き換えます。
+- [補題](https://ks250206.github.io/sushiki/#lemmas)は登録時と使用時に再検査します。補題の仮定を満たすと確認できる場合に、一致する部分式を書き換えます。
 - [Playground](https://ks250206.github.io/sushiki/#play) の「定積分の証明」「グラフ」「LaTeX」から新機能を試せます。
 
 ### 約分しても元の定義域を維持する
@@ -168,7 +191,7 @@ python3 scripts/targets.py
 python3 -m http.server 4131 --directory docs
 ```
 
-- 単体テスト、[akashi](https://github.com/ks250206/akashi) の 1,000 試行、SymPy との 1,200 件の比較、ガイドのコード例、JavaScript 版のベンチマークを実行します。
+- 単体テスト、[akashi](https://github.com/ks250206/akashi) の 1,000 試行、SymPy との 1,400 件の比較、ガイドのコード例、JavaScript 版のベンチマークを実行します。
 - インタープリター、JavaScript、Native、Wasm で利用例を実行し、証明の保存と再検査を含む出力を照合します。
 - Shiki の形式検証は13関数を対象にしています。次数加算・参照先・商の次数・偏微分の指数・二階微分方程式の特解の次数範囲・区間の結合・整数の上限・分岐添字の条件の8関数は checked、格子点と有界整数による係数計算の5関数は Z3 を信頼する設定です。範囲外の有理数演算と検査器全体は形式検証の対象外です。
 

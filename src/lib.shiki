@@ -1,3 +1,4 @@
+pub import pieces.{Branch, Piecewise, piecewise, parse_piecewise, piece_value, piece_limit, piece_integral}
 pub import quadratic.{verify_eigenpair}
 pub import periodic.{Periodic, solve_periodic, periodic_terms}
 pub import logic.{Formula, TruthTable, parse_logic, truth_table, satisfiable, entails}
@@ -5,15 +6,15 @@ pub import order.{Regions, condition_regions, reduce_conditions, refine, Truth, 
 pub import sets.{Edge, Span, RealSet, empty_set, real_line, interval, singleton, finite_set, radical, member, set_union, intersection, difference, complement, subset, parse_set, show_set}
 pub import ode.{IVP, ode_second}
 pub import complex.{Complex, complex_parts, conjugate, complex_abs, rectangular, solve_complex}
-pub import series.{Series, series}
+pub import series.{Laurent, laurent, series_at, Series, series}
 import expr
 pub import context.{Given, validate}
 pub import roots.{RealRoot, SolutionSet, solve_set, Root, Isolation, SignChart, isolate, sign_chart}
 pub import matrix.{LU, lu, Eigenspace, eigenvectors, Diagonalization, diagonalize, rref, rank, charpoly, det, inverse, matmul, linear_solve, eigenvalues}
-pub import calculus.{Transform, laplace_with_domain, Limit, limit_side, limit_infinity, diff_n, definite_q, diff, integrate, definite, taylor, limit, ode_linear, laplace, gradient, divergence, curl, bisect}
-pub import evidence.{Goal, Proof, Verdict, Status, verify, save_proof, load_proof}
-pub import proof.{eigenpair_goal, prove_eigenpair, implication_goal, prove_implication, logic_goal, prove_logic, relation_goal, prove_relation, prove_complex, ode_goal, prove_ode, Lemma, register_lemma, rewrite_lemma, integral_goal, prove_definite, prove_derivative, prove_primitive, prove_division, division_goal, telescope, prove, prove_sum_from, prove_equal, prove_under, prove_ge, prove_sum, check, check_chain}
-pub import expr.{gamma, erf, erfc, sinh, cosh, Expr, int, symbol, add, sub, mul, div, pow, neg, call, sin, cos, sqrt, exp, subs, substitute, evalf}
+pub import calculus.{limit_at, Antiderivative, integrate_domain, Transform, laplace_with_domain, Limit, limit_side, limit_infinity, diff_n, definite_q, diff, integrate, definite, taylor, limit, ode_linear, laplace, gradient, divergence, curl, bisect}
+pub import evidence.{Fact, Goal, Proof, Verdict, Status, verify, save_proof, load_proof}
+pub import proof.{piece_goal, prove_piecewise, using_goal, prove_using, eigenpair_goal, prove_eigenpair, implication_goal, prove_implication, logic_goal, prove_logic, relation_goal, prove_relation, prove_complex, ode_goal, prove_ode, Lemma, register_lemma, rewrite_lemma, integral_goal, prove_definite, prove_derivative, prove_primitive, prove_division, division_goal, telescope, prove, prove_sum_from, prove_equal, prove_under, prove_ge, prove_sum, check, check_chain}
+pub import expr.{atan, gamma, erf, erfc, sinh, cosh, Expr, int, symbol, add, sub, mul, div, pow, neg, call, sin, cos, sqrt, exp, subs, substitute, evalf}
 pub import syntax.{parse_latex, parse, parse_with, Limits, show, latex}
 pub import poly.{solve_polys, poly_gcd, poly_lcm, solve_system, div_rem, expand, simplify, together, solve, factor, apart, cancel, Reduction}
 @test fn smoke() {
@@ -297,7 +298,7 @@ fn read(t: String) -> Expr { parse(t).unwrap() }
   assert prove_primitive(d, f, "x").verdict == Verdict.Proved
   assert prove_derivative(read("sin(x)"), read("cos(x)"), "x").verdict == Verdict.Proved
   assert prove_primitive(read("x*y"), int(0), "x").verdict == Verdict.Disproved
-  assert prove_derivative(read("x/x"), int(0), "x").verdict == Verdict.Unknown
+  assert prove_derivative(read("x/x"), int(0), "x").verdict == Verdict.Conditional
   let g = Goal { kind: "primitive", lhs: int(1), rhs: int(0), variable: "x", given: Given.Nonnegative("x"), .. }
   assert prove(g, 10).unwrap().verdict == Verdict.Unknown
 }
@@ -782,4 +783,121 @@ fn read(t: String) -> Expr { parse(t).unwrap() }
   let r = prove(h, 0).unwrap()
   assert r.verdict == Verdict.Disproved && verify(h, r) == Status.Valid
   assert verify(eigenpair_goal([[int(1), int(2)], [int(1), int(0)]], l, v), p) == Status.Invalid
+}
+@test fn elementary_integrals() {
+  assert integrate(read("1/(x^2+1)"), "x").unwrap() == read("atan(x)")
+  assert parse_latex(latex(read("atan(x)"))).unwrap() == read("atan(x)")
+  assert diff(read("atan(x)"), "x").unwrap() == read("1/(x^2+1)")
+  let r = integrate_domain(read("(x^2-1)/(x-1)"), "x").unwrap()
+  assert show_set(r.domain) == "(-inf, 1) | (1, inf)"
+  assert definite(read("1/(x-1)^2"), "x", 0, 2).is_err()
+  for source in ["1/(x^2+1)+sin(x)", "1/(x-1)^2", "1/(x^2+2)", "1/(x^2-2)", "(x+2)/(x^2+1)", "(x^4-2*x+1)/(x^2+1)", "1/((x-1)^3*(x+2))", "ln(x)", "sin(2*x)^2", "cos(x)^2", "exp(x)*sin(2*x)", "atan(x)"] {
+    let f = read(source)
+    let v = diff(integrate(f, "x").unwrap(), "x").unwrap()
+    let error = evalf(v, "x", 2.3).unwrap() - evalf(f, "x", 2.3).unwrap()
+    assert error.abs() < 0.00000001
+  }
+}
+
+@test fn parenthesized_exponents() {
+  assert read("(x-1)^(-2)") == read("(x-1)^-2")
+  assert read("x^(+2)") == read("x^2")
+  for t in ["x^(", "x^(-", "x^(1", "x^(1+1)", "x^(-1025)"] {
+    assert parse(t).is_err()
+  }
+}
+@test fn punctured_series() {
+  let z = expr.q(0)
+  let u = expr.q(1)
+  let s = laurent(read("exp(x)/x^2"), "x", z, 2).unwrap()
+  assert s.first_power == -2 && s.remainder_order == 3
+  assert s.coefficients == [u, u, u / expr.q(2), u / expr.q(6), u / expr.q(24)]
+  let a = series_at(read("sin(x)/x"), "x", z, 4).unwrap()
+  assert a.first_power == 0 && a.coefficients == [u, z, -u / expr.q(6), z, u / expr.q(120)]
+  assert series_at(read("1/x"), "x", z, 3).is_err()
+  assert laurent(read("1/(2*x-1)"), "x", u / expr.q(2), 3).unwrap().first_power == -1
+  assert laurent(read("1/x^33"), "x", z, 2).is_err()
+  assert series(read("sinh(x)"), "x", 0, 3).unwrap().value == read("1/6*x^3+x")
+  assert series(read("cosh(x)"), "x", 0, 2).unwrap().value == read("1/2*x^2+1")
+  assert series(read("atan(x)"), "x", 0, 3).unwrap().value == read("-1/3*x^3+x")
+}
+
+@test fn rational_limits() {
+  let c = expr.q(1) / expr.q(2)
+  assert limit_at(read("1/(2*x-1)"), "x", c, true).unwrap() == Limit.MinusInfinity
+  assert limit_at(read("1/(2*x-1)"), "x", c, false).unwrap() == Limit.PlusInfinity
+  assert limit_infinity(read("sqrt(x^2+3*x+1)-x"), "x", false).unwrap() == Limit.Finite(read("3/2"))
+  assert limit_infinity(read("sqrt(x^2+3*x+1)+x"), "x", true).unwrap() == Limit.Finite(read("-3/2"))
+  assert limit_infinity(read("x^7/exp(x)"), "x", false).unwrap() == Limit.Finite(int(0))
+  assert limit_infinity(read("exp(-x)/x^3"), "x", true).unwrap() == Limit.MinusInfinity
+}
+@test fn branch_domains() {
+  let f = parse_piecewise("x<=0: 1; x<2: 2; else: 3", "x").unwrap()
+  assert piece_value(f, expr.q(0)).unwrap() == int(1)
+  assert piece_limit(f, expr.q(0), true).unwrap() == Limit.Finite(int(1))
+  assert piece_limit(f, expr.q(0), false).unwrap() == Limit.Finite(int(2))
+  assert piece_integral(f, expr.q(-1), expr.q(3)).unwrap() == int(8)
+  assert piece_integral(f, expr.q(3), expr.q(-1)).unwrap() == int(-8)
+  let gap = parse_piecewise("1/x > 0: 1; else: 0", "x").unwrap()
+  assert piece_value(gap, expr.q(0)).is_err()
+  assert piece_integral(gap, expr.q(-1), expr.q(1)).is_err()
+  assert parse_piecewise("else:1; x>0:2", "x").is_err()
+  let hole = parse_piecewise("x>=0:1/x; else:0", "x").unwrap()
+  assert piece_value(hole, expr.q(0)).is_err()
+  assert piece_limit(hole, expr.q(0), false).unwrap() == Limit.PlusInfinity
+}
+@test fn branch_proof() {
+  let t = "x<0: -x; else: x"
+  let g = piece_goal(t, read("abs(x)"), "x", Given.Real)
+  let p = prove(g, 0).unwrap()
+  assert p.verdict == Verdict.Proved && verify(g, p) == Status.Valid
+  let wrong = piece_goal(t, symbol("x"), "x", Given.Real)
+  let no = prove(wrong, 0).unwrap()
+  assert no.verdict == Verdict.Disproved && verify(wrong, no) == Status.Valid
+  assert verify(wrong, p) == Status.Invalid
+  assert prove_piecewise("x>=0: x", symbol("x"), "x", Given.Real).verdict == Verdict.Unknown
+  assert prove_piecewise("x>=0: x", symbol("x"), "x", Given.Positive("x")).verdict == Verdict.Proved
+}
+@test fn stronger_context() {
+  let h = Given.Nonnegative("x")
+  let g = Goal { kind: "eq", lhs: read("sqrt(x^2)"), rhs: symbol("x"), given: h, .. }
+  let book = register_lemma([], "root", g, prove(g, 0).unwrap()).unwrap()
+  assert rewrite_lemma(book, "root", g.lhs, Given.Lower("x", expr.q(3)), false).unwrap() == symbol("x")
+  assert rewrite_lemma(book, "root", g.lhs, Given.Real, false).is_err()
+  assert rewrite_lemma(book, "root", g.lhs, Given.All([h, Given.Negative("x")]), false).is_err()
+}
+@test fn lemma_chain() {
+  let a = Goal { kind: "eq", lhs: read("sin(x)^2+cos(x)^2"), rhs: int(1), .. }
+  let b = Goal { kind: "eq", lhs: read("(x+1)^2"), rhs: read("x^2+2*x+1"), .. }
+  let first = register_lemma([], "circle", a, prove(a, 0).unwrap()).unwrap()
+  let book = register_lemma(first, "square", b, prove(b, 0).unwrap()).unwrap()
+  let lhs = read("abs((sin(x)^2+cos(x)^2)+(x+1)^2)")
+  let rhs = read("abs(1+(x^2+2*x+1))")
+  let g = using_goal(book, lhs, rhs, Given.Real).unwrap()
+  let p = prove_using(book, lhs, rhs, Given.Real).unwrap()
+  assert p.verdict == Verdict.Proved && p.points.len() == 3
+  assert verify(g, load_proof(save_proof(p).unwrap()).unwrap()) == Status.Valid
+  assert prove(g, 1).unwrap().verdict == Verdict.Unknown
+  assert verify(g, Proof { points: ["0", "identity"], ..p }) == Status.Invalid
+  let mut facts = g.facts
+  facts[0] = Fact { lhs: int(2), ..facts[0] }
+  assert verify(Goal { facts, ..g }, p) == Status.Invalid
+}
+
+@test fn rational_certificates() {
+  for f in ["1/(x^2+1)", "(3*x+1)/(x^2+1)", "1/(x-1)^2", "1/((x-2)*(x+1))"] {
+    let a = read(f)
+    let b = integrate(a, "x").unwrap()
+    let g = Goal { kind: "primitive", lhs: a, rhs: b, variable: "x", .. }
+    let p = prove(g, 0).unwrap()
+    assert p.rule == "rational_calculus" && verify(g, p) == Status.Valid
+    if f.contains("x^2+1") {
+      assert p.verdict == Verdict.Proved
+    }
+    else {
+      assert p.verdict == Verdict.Conditional
+      assert verify(g, Proof { conditions: [], ..p }) == Status.Invalid
+    }
+  }
+  assert prove_primitive(read("1/(x^2+1)"), read("2*atan(x)"), "x").verdict == Verdict.Disproved
 }

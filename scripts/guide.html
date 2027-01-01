@@ -14,9 +14,9 @@
 </div></header>
 <main>
 <section class="hero">
-<div><p class="eyebrow">SHIKI / SYMBOLIC MATH · v0.8.0</p>
+<div><p class="eyebrow">SHIKI / SYMBOLIC MATH · v0.9.0</p>
 <h1>数式を変形し、<br>命題を証明する。</h1>
-<p>sushiki（数式）は Shiki の記号計算ライブラリです。<br>不等式の解を数直線で調べ、仮定を変えて証明や反例を確かめられます。</p>
+<p>sushiki（数式）は Shiki の記号計算ライブラリです。<br>条件分岐の境界を調べたり、補題を組み合わせた証明を一歩ずつ確かめたりできます。</p>
 <a class="cta" href="#start">導入ガイド <span>↓</span></a><a href="#play">ブラウザで試す ↓</a></div>
 <svg viewBox="0 0 430 310" role="img" aria-label="放物線 y=x² と x=1 における接線 y=2x−1">
 <defs><pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse" x="24" y="6"><path d="M32 0H0V32" fill="none" stroke="#bfcfc6" stroke-width="1"/></pattern></defs>
@@ -31,6 +31,8 @@
 <section id="play" class="lab">
 <div class="title"><h2>数式を試す</h2><small>ブラウザ内で計算 · 入力の送信なし</small></div>
 <div class="presets">
+<button data-op="using">補題を組み合わせる</button><button data-op="piecewise">条件分岐の証明</button><button data-op="laurent">ローラン級数</button>
+<button data-op="primitive" data-lhs="1/(x^2+1)" data-rhs="atan(x)">逆正接の検査</button>
 <button data-op="derivative" data-lhs="sin(x^2)" data-rhs="2*x*cos(x^2)">合成関数の証明</button>
 <button data-op="periodic">周期解</button><button data-op="polys">3変数の連立方程式</button><button data-op="eigenpair">固有対の検査</button>
 <button data-op="conditions">連立不等式</button><button data-op="implies">条件から証明</button>
@@ -46,6 +48,10 @@
 <div class="work">
 <form id="calc">
 <div class="row"><label>操作<select id="mode">
+<optgroup label="条件分岐・補題">
+<option value="piece">分岐の値と左右の極限</option><option value="pieceint">分岐の定積分</option>
+<option value="piecewise">条件分岐の証明</option><option value="using">補題を組み合わせて証明</option>
+</optgroup>
 <optgroup label="周期解・多変数・固有対"><option value="periodic">三角関数の周期解</option><option value="polys">多変数の連立方程式</option><option value="eigenpair">固有対の検査</option></optgroup>
 <optgroup label="集合・不等式・論理">
 <option value="conditions">複合条件の実数解</option><option value="implies">条件から結論を証明</option>
@@ -94,6 +100,8 @@
 <option value="system">非線形連立方程式</option>
 </optgroup>
 <optgroup label="微積分">
+<option value="laurent">ローラン級数</option><option value="sides">片側極限と無限遠</option>
+<option value="domainint">有理式の不定積分と定義域</option>
 <option value="diff">微分・偏微分</option>
 <option value="integrate">不定積分</option>
 <option value="series">マクローリン展開</option>
@@ -122,6 +130,8 @@
 <label id="lower-field">下端<input id="lower" value="0" maxlength="32"></label>
 <label id="upper-field">上端<input id="upper" value="2" maxlength="32"></label>
 </div>
+<div id="rules-field" hidden><label>補題（1行に1つの等式、最大16行）<textarea rows="3" maxlength="8192" id="rules" spellcheck="false"></textarea></label>
+<button id="use-saved" type="button">登録した補題を使う</button> <button id="reset-rules" type="button">例に戻す</button></div>
 <label id="lemma-field" hidden>補題<select id="book"></select><small id="lemma-info"></small></label>
 <label id="from" hidden>開始添字<input type="number" id="startAt" min="-1000000" max="1000000" value="1"></label>
 <label><span id="lhs-label">数式</span><textarea id="left" maxlength="8192" rows="1" spellcheck="false" required></textarea></label>
@@ -143,11 +153,11 @@
 <p class="hint">通常の入力では積は <code>2*x</code>、べき乗は <code>x^2</code>、分数は <code>1/3</code> と入力します。「LaTeXを読み込む」では <code>\frac{x^{2}}{3}</code> も使えます。入力は 8,192 文字、実行は 15 秒までです。</p>
 </section>
 <div class="book">
-<aside><nav><b>ガイド</b><a href="#start">01　導入と最初の式</a><a href="#v08">v0.8 周期解と証明</a><a href="#v07">v0.7 条件からの証明</a><a href="#v06">v0.6 集合と論理</a><a href="#v05">v0.5 複素数と微分方程式</a><a href="#algebra">02　式変形と求解</a><a href="#analysis">03　微積分と行列</a><a href="#proof">04　証明と反例</a><a href="#api">05　API 一覧</a><a href="#limits">06　制限と検証</a></nav></aside>
+<aside><nav><b>ガイド</b><a href="#start">01　導入と最初の式</a><a href="#v09">v0.9 分岐と補題</a><a href="#v08">v0.8 周期解と証明</a><a href="#v07">v0.7 条件からの証明</a><a href="#v06">v0.6 集合と論理</a><a href="#v05">v0.5 複素数と微分方程式</a><a href="#algebra">02　式変形と求解</a><a href="#analysis">03　微積分と行列</a><a href="#proof">04　証明と反例</a><a href="#api">05　API 一覧</a><a href="#limits">06　制限と検証</a></nav></aside>
 <article>
 <section id="start"><div class="eyebrow">01 &nbsp; GET STARTED</div><h2>導入と最初の式</h2>
 <p><a href="https://github.com/ks250206/shiki-lang/releases/tag/v0.14.3">Shiki 0.14.3</a> の CLI を用意し、プロジェクトのルートで依存関係を追加します。ライブラリの実行に Python は不要です。</p>
-<pre>shiki add sushiki --git https://github.com/ks250206/sushiki.git --tag v0.8.0
+<pre>shiki add sushiki --git https://github.com/ks250206/sushiki.git --tag v0.9.0
 shiki lock</pre>
 <p>次のコードを <code>src/main.shiki</code> に保存し、<code>shiki run</code> で実行します。両辺を展開して比較し、最後に別の方法で等式を再検査します。</p>
 <pre>@@EXAMPLE@@</pre>
@@ -188,7 +198,51 @@ assert f == s.parse("3*x^2*y/2+2").unwrap()</pre>
 <p>LaTeX 入力は英字1文字の変数、暗黙の積、整数べき、<code>\frac</code>、<code>\sqrt</code>、<code>\sin(x)</code> などの基本関数に対応します。複数桁や負の指数は波括弧で囲み、関数の引数には括弧を付けます。数式の区切り記号・マクロ・文書全体は扱いません。</p>
 <p>「グラフを描く」で <code>sin(x)</code> や <code>x^3-3*x</code> を入力すると、指定範囲の401点を浮動小数点で近似評価します。点の間にある根や不連続性を見落とす場合があります。証明ではこの近似値を使いません。</p>
 <a class="try" href="#play" data-op="latex">LaTeX 入力を試す ↑</a>　<a class="try" href="#play" data-op="plot">グラフを描く ↑</a></section>
-<section id="v08"><div class="eyebrow">NEW &nbsp; v0.8</div><h2>初等関数の証明と周期解</h2>
+<section id="v09"><div class="eyebrow">NEW &nbsp; v0.9</div><h2>条件分岐の境界と、補題を使った証明</h2>
+<h3>関数値と極限を比べる</h3><p>この節では <code>import sushiki as s</code> と <code>import std.exact</code> を使います。</p>
+<p><a href="#play">Playground</a> の「分岐の値と左右の極限」で、1行目を <code>x &lt;= 0: 1</code>、2行目を <code>else: 2</code> にします。0 での値と左極限は 1、右極限は 2 です。条件を <code>x &lt; 0</code> に変えると、関数値だけが 2 になります。</p>
+<pre>let z = exact.rational("0").unwrap()
+let f = s.parse_piecewise("x &lt;= 0: 1; else: 2", "x").unwrap()
+assert s.piece_value(f, z).unwrap() == s.int(1)
+assert s.piece_limit(f, z, false).unwrap() == s.Limit.Finite(s.int(2))</pre>
+<p>先頭から見て最初に条件が真になる枝を使います。条件または選んだ式が未定義の点は定義域から外れます。たとえば <code>1/x &gt; 0: 1; else: 0</code> の 0 では else に進みません。各枝は x の有理式で最大32枝です。定積分は端点と分割点が有理数で、積分区間全体が定義域に含まれ、各区間で積分できる場合に求められます。</p>
+<pre>let rows = "x &lt; 0: -x; else: x"
+let f = s.parse_piecewise(rows, "x").unwrap()
+let a = exact.rational("-2").unwrap()
+let b = exact.rational("3").unwrap()
+assert s.piece_integral(f, a, b).unwrap() == s.parse("13/2").unwrap()
+let p = s.prove_piecewise(rows, s.parse("abs(x)").unwrap(), "x", s.Given.Real)
+assert p.verdict == s.Verdict.Proved</pre>
+<h3>補題を組み合わせる</h3>
+<p>「補題を組み合わせる」を押すと、三角恒等式と二乗の展開を順に使い、絶対値の中を変形します。補題欄は1行に1つの等式です。各行を実数全体で証明できた場合だけ探索します。保存した記録の再検査には、同じ順序の補題と同じ入力を使ってください。</p>
+<pre>let a = s.parse("(x+1)^2").unwrap()
+let b = s.parse("x^2+2*x+1").unwrap()
+let g = s.Goal { kind: "eq", lhs: a, rhs: b, .. }
+let book = s.register_lemma([], "square", g, s.prove_equal(a, b)).unwrap()
+let goal = s.using_goal(book, s.call("abs", a), s.call("abs", b), s.Given.Real).unwrap()
+let p = s.prove(goal, 128).unwrap()
+assert p.verdict == s.Verdict.Proved
+assert s.verify(goal, p) == s.Status.Valid</pre>
+<p>ライブラリでは仮定付きの補題も使えます。使用時の仮定が補題の仮定を満たすと確認できる場合に、式木が一致した部分を左から右に書き換えます。最大16補題、8段、128式までの幅優先探索です。経路が見つからない場合は判定不能です。再検査では各補題を検査し、記録された経路と最後の規則をたどります。</p>
+<h3>積分の定義域と検査</h3>
+<pre>let f = s.parse("1/(x^2+1)").unwrap()
+let r = s.integrate_domain(f, "x").unwrap()
+assert r.value == s.atan(s.symbol("x"))
+assert s.prove_primitive(f, r.value, "x").verdict == s.Verdict.Proved
+let g = s.parse("(x^2-1)/(x-1)").unwrap()
+assert s.show_set(s.integrate_domain(g, "x").unwrap().domain) == "(-inf, 1) | (1, inf)"</pre>
+<p>有理式では約分前の分母で定義域を求めます。積分定数は連結な区間ごとに選べます。多項式除算と部分分数分解で有理数の重複極や残った二次式を扱います。この処理は分子128次、分母32次までです。逆正接や絶対値の対数を含む原始関数の一部も微分して検査できます。分母が 0 になり得る場合は条件を確認してください。計算できるすべての結果に証明を生成できるわけではありません。</p>
+<h3>負のべきが現れる展開</h3>
+<pre>let z = exact.rational("0").unwrap()
+let f = s.parse("exp(x)/x^2").unwrap()
+let t = s.laurent(f, "x", z, 3).unwrap()
+assert t.first_power == -2
+assert t.remainder_order == 4
+let u = s.series_at(s.parse("sin(x)/x").unwrap(), "x", z, 4).unwrap()
+assert u.first_power == 0</pre>
+<p><code>laurent</code> は有理数を中心に、先頭の次数から指定した次数 n までの係数を返します。<code>series_at</code> は負のべきが残るとエラーです。分母の零点の次数 k に対して n ≥ 0、n + 2k ≤ 64 が必要で、展開係数を有理数で計算できる式に限ります。</p>
+<p>「片側極限と無限遠」で <code>1/(2*x-1)</code> と <code>1/2</code> を入力すると左から −∞、右から +∞ です。<code>sqrt(x^2+3*x+1)-x</code> と <code>inf</code> なら 3/2 になります。</p></section>
+<section id="v08"><div class="eyebrow">v0.8</div><h2>初等関数の証明と周期解</h2>
 <h3 id="smooth">合成関数の導関数と原始関数を検査する</h3>
 <div data-tex="\frac{d}{dx}\sin(x^2)=2x\cos(x^2)"></div>
 <p>外側の sin を微分すると cos が残り、内側の x² を微分すると 2x が掛かります。候補から 2x を消すと、x = 0 で両辺が異なることを確かめられます。</p>
@@ -409,7 +463,7 @@ assert result.roots[0].multiplicity == 1</pre>
 <pre>let f = s.parse("x^2").unwrap()
 let area = s.definite(f, "x", 0, 1).unwrap()
 assert s.show(area) == "1/3"</pre>
-<p><code>integrate</code> は多項式、整数べき、一次式の逆数、一次式を引数とする sin・cos・exp、多項式と指数関数の積、有理数の単純極を持つ分式に対応します。積分定数は省略します。単項式 xⁿ の積分は n = 4,095 まで対応します。文字列で指数 1,024 を超える単項式を作る場合は、代わりに Shiki の <code>pow</code> を使います。</p>
+<p><code>integrate</code> は多項式、整数べき、一次式の逆数、一次式を引数とする sin・cos・exp、多項式と指数関数の積、指数関数と正弦・余弦の積、正弦・余弦の二乗、一次式の対数・逆正接・絶対値、一部の有理式に対応します。積分定数は省略します。単項式 xⁿ の積分は n = 4,095 まで対応します。文字列で指数 1,024 を超える単項式を作る場合は、代わりに Shiki の <code>pow</code> を使います。</p>
 <pre>let f = s.parse("1/x").unwrap()
 assert s.show(s.definite(f, "x", 1, 2).unwrap()) == "ln(2)"
 assert s.definite(f, "x", -1, 1).is_err()</pre>
@@ -488,7 +542,7 @@ let g = s.Goal {kind:"eq", lhs:a, rhs:b, ..}
 let book = s.register_lemma([], "square", g, s.prove_equal(a,b)).unwrap()
 let v = s.rewrite_lemma(book,"square",a+3,s.Given.Real,false).unwrap()
 assert v == b+3</pre>
-<p>登録時と使用時の両方で証明を再検査します。仮定が一致し、式木が一致する部分だけを書き換えます。最後の引数を true にすると逆向きに使えます。重複名、条件付き証明、反例は登録できません。</p>
+<p>登録時と使用時の両方で証明を再検査します。使用時の仮定が補題の仮定を満たすと確認でき、式木が一致する部分だけを書き換えます。最後の引数を true にすると逆向きに使えます。重複名、条件付き証明、反例は登録できません。</p>
 <p>Playground では「等式の証明」で実数全体の恒等式を証明し、「補題に登録して使う」を押します。補題はページを開いている間だけ保持します。後日再利用するには証明記録を保存してください。</p>
 <a class="try" href="#play" data-op="prove">恒等式を補題に登録する ↑</a>
 <h3 id="polynomial-proofs">導関数・原始関数の候補を検査する</h3>
@@ -533,6 +587,8 @@ assert s.prove_sum(f, sum, "n").verdict == s.Verdict.Proved</pre>
 <section id="limits"><div class="eyebrow">06 &nbsp; VERIFICATION</div><h2>制限と検証</h2>
 <p>標準の入力上限は 8,192 文字・640 トークン・深さ 40・指数の絶対値 1,024 です。<code>parse_with</code> で設定できます。安全上の上限は 65,536 文字、896 トークン、深さ 64、指数の絶対値 1,024、各トークン 128 文字です。0⁰ は 1 とします。</p>
 <p>多項式は全次数 4,096、2,048 項、積の一段で 65,536 組までです。Sturm 列は 32 次までで、近接根の分離に深さ制限があります。行列は次元の一律制限を外し、消去法は行数×列数×小さい方の次元を 200 万まで、特性多項式は次元の 4 乗を 200 万までとします。厳密数には Shiki 本体のサイズ上限もあります。</p>
+<h3>v0.8 からの移行</h3>
+<p>証明形式は sushiki/2 です。新しい検査規則は rational_calculus、piecewise、using です。Goal を直接作るときは末尾の <code>..</code> で facts を省略できます。</p>
 <h3>v0.7 からの移行</h3>
 <p>証明記録は sushiki/2 を維持します。規則 smooth、eigenpair を追加しました。Goal の直接構築では末尾の <code>..</code> で eigen を省略できます。実数の有限解を返す solve と周期解を返す solve_periodic は戻り値が異なります。</p>
 <h3>v0.6 からの移行</h3>
@@ -550,7 +606,7 @@ assert s.prove_sum(f, sum, "n").verdict == s.Verdict.Proved</pre>
 <h3>Shiki の形式検証が保証する範囲</h3>
 <p><code>shiki prove</code> で13関数の契約を検証しています。<code>linear_bounds.shiki</code> の次数加算・証明手順の参照先・除算で商の項を置く次数・偏微分時の指数の更新・二階微分方程式の特解の次数範囲・区間の結合・整数の上限・分岐添字の条件は <code>--trust checked</code> で再検査します。<code>bounds.shiki</code> の格子点数・座標と、<code>coefficient_laws.shiki</code> の係数計算3個は Z3 を信頼する設定です。</p>
 <p>微分・原始関数の係数では分子の絶対値と正の分母が 10,000 以下、除算の最高次係数ではそれぞれ 1,000 以下のとき、整数の組で分母の正値性と係数の関係を検証した関数を使います。範囲外は <code>std.exact.Rational</code> で厳密に計算します。この経路、係数列への変換、検査器全体、実行環境は形式検証の対象外です。</p>
-<p><a href="https://github.com/ks250206/sushiki/actions">CI の記録</a> には akashi による 1,000 試行、SymPy との 1,200 件の比較、ガイドのコード例、4 実行環境の比較が含まれます。<a href="https://github.com/ks250206/sushiki#検証">再現手順</a></p>
+<p><a href="https://github.com/ks250206/sushiki/actions">CI の記録</a> には akashi による 1,000 試行、SymPy との 1,400 件の比較、ガイドのコード例、4 実行環境の比較が含まれます。<a href="https://github.com/ks250206/sushiki#検証">再現手順</a></p>
 </section>
-<footer>sushiki v0.8.0　·　MIT　·　<a href="https://github.com/ks250206/sushiki/issues">不具合を報告</a>　·　<a href="#top">上へ ↑</a></footer>
+<footer>sushiki v0.9.0　·　MIT　·　<a href="https://github.com/ks250206/sushiki/issues">不具合を報告</a>　·　<a href="#top">上へ ↑</a></footer>
 </article></div></main></body></html>

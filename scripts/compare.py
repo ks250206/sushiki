@@ -363,14 +363,14 @@ const legacy=['logic','(x>1) & (x<3)','x^2>1','real']
 const checked=calculate(...legacy)
 if(!checked.startsWith('証明成立') || evaluate(...legacy,checked.split('\n@@proof@@\n')[1])!==checked)
     throw Error(checked)
-for (const {inputs,proof} of JSON.parse(fs.readFileSync('validation/fixtures/v07.json'))) {
+for (const version of ['v07','v08']) for (const {inputs,proof} of JSON.parse(fs.readFileSync('validation/fixtures/'+version+'.json'))) {
   const out=evaluate(...inputs,JSON.stringify(proof))
   if(!out.includes('再検査に成功'))throw Error([inputs,out])
 }
 console.log(JSON.stringify(JSON.parse(process.argv[1]).map(([mode,a,b])=>{
   const args=[mode,a,b,'real']
   const out=calculate(...args)
-  if(['eigenpair','derivative','primitive'].includes(mode)){
+  if(['eigenpair','derivative','primitive','piecewise'].includes(mode)){
     const data=out.split('\n@@proof@@\n')[1]
     if(!data || evaluate(...args,data)!==out)throw Error([args,out])
   }
@@ -400,3 +400,33 @@ for (op,a,b,expected),out in zip(v8,results,strict=True):
     else:
         assert lines[0]==('証明成立' if expected else '候補が不正解'), (a,b,out)
 print(f"{len(v8)} elementary, periodic, multivariate and eigenpair comparisons and v0.7 replay passed")
+
+v9 = []
+for k in range(1, 21):
+    for f in [1/(x*x+k), 1/(x-k)**2, sp.exp(x)*sp.sin(k*x), sp.sin(k*x)**2, sp.log(k*x)]:
+        v9.append(('integrate',source(f).replace('log(', 'ln('),'',f))
+    branches = sp.Piecewise((-k*x, x < 0), (k*x, True))
+    rows = f'x<0: -{k}*x; else: {k}*x'
+    v9.extend([
+        ('pieceint', rows, f'-{k},1', sp.integrate(branches,(x,-k,1))),
+        ('piecewise', rows, f'abs({k}*x)', all(sp.simplify((branches-sp.Abs(k*x)).subs(x,t))==0 for t in [sp.Symbol("p",positive=True),sp.Symbol("m",negative=True),0])),
+        ('laurent', f'exp({k}*x)/x', '0,3', (sp.exp(k*x)/x).series(x,0,4).removeO()),
+    ])
+    for t in [k, k+1]:
+        v9.append(('primitive',f'{k}/(x^2+1)',f'{t}*atan(x)',sp.diff(t*sp.atan(x),x)==k/(1+x*x)))
+
+results=json.loads(subprocess.check_output(['node','--input-type=module','-e',run_v8,
+    json.dumps([row[:3] for row in v9])]))
+for (op,a,b,expected),out in zip(v9,results,strict=True):
+    line=out.splitlines()[0]
+    assert line!='エラー', (a,b,out)
+    if op=='integrate':
+        assert sp.trigsimp(sp.diff(read_expr(line),x)-expected).simplify()==0, (a,line)
+    elif op=='pieceint':
+        assert read_expr(line)==expected, (a,b,line)
+    elif op=='laurent':
+        value,order=line.split(' + O(')
+        assert order=='(x)^4)' and sp.expand(read_expr(value)-expected)==0, (a,b,line)
+    else:
+        assert expected is not None and line==('証明成立' if expected else '候補が不正解'), (a,b,line,expected)
+print(f"{len(v9)} integration, proof, piecewise and Laurent comparisons and v0.8 replay passed")

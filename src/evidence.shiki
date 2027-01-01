@@ -1,3 +1,4 @@
+import pieces
 import quadratic
 import order
 import logic
@@ -20,7 +21,9 @@ import std.exact.{Rational}
 
 pub enum Verdict { Proved, Disproved, Conditional, Unknown }
 pub enum Status { Valid, Invalid, Unsupported, BudgetExceeded }
+pub struct Fact { pub name: String, pub lhs: Expr, pub rhs: Expr, pub given: Given, pub proof: Proof }
 pub struct Goal {
+  pub facts: Array[Fact] = [],
   pub kind: String,
   pub eigen: Option[(Array[Array[Expr]], Array[Expr])] = None,
   pub comparison: String = "",
@@ -62,6 +65,10 @@ fn tree(e: Expr) -> String {
 fn endpoint(t: Option[Rational]) -> String { match t { Some(v) => v.format(), None => "*" } }
 pub fn target(g: Goal) -> String {
   let mut key = field(g.kind) + field(g.variable) + field(g.start.to_string()) + tree(g.lhs) + tree(g.rhs)
+  if g.kind == "using" {
+    key += field(g.facts.len().to_string())
+    for f in g.facts { key += field(f.name) + field(f.proof.target) }
+  }
   if let Some((m, v)) = g.eigen {
     key += field(m.len().to_string())
     for row in m {
@@ -502,8 +509,29 @@ pub fn apply_rule(g: Goal, rule: String, points: Array[String]) -> Result[Proof,
   if g.kind != "division" && (g.divisor != None || g.remainder != None) {
     return Err("unexpected division fields")
   }
-  if (g.kind != "order" && g.comparison != "") || (g.kind != "logic" && g.kind != "implies" && g.proposition != None) {
+  if (g.kind != "order" && g.comparison != "") || (g.kind != "logic" && g.kind != "implies" && g.kind != "piecewise" && g.proposition != None) {
     return Err("unexpected relation data")
+  }
+  if g.kind != "using" && !g.facts.is_empty() {
+    return Err("unexpected lemmas")
+  }
+  if g.kind == "using" && rule == "using" {
+    return replay_lemmas(g, points)
+  }
+  if g.kind == "piecewise" && rule == "piecewise" {
+    let (text, unused) = g.proposition.ok_or("missing branches")?
+    if g.lhs != int(0) || unused != "" {
+      return Err("invalid piecewise goal")
+    }
+    let f = pieces.parse_piecewise(text, g.variable)?
+    let (result, lines) = pieces.compare_pieces(f, g.rhs, g.given)?
+    if result == order.Truth.Undefined {
+      return Err("undefined piecewise equality")
+    }
+    if result == order.Truth.Always {
+      return Ok(record(g, rule, lines, []))
+    }
+    return Ok(rejected(g, rule, lines))
   }
   if g.kind == "logic" && (rule == "logic" || rule == "sat") {
     if g.lhs != int(0) || g.rhs != int(0) || g.given != Given.Real {
@@ -555,6 +583,9 @@ pub fn apply_rule(g: Goal, rule: String, points: Array[String]) -> Result[Proof,
       return Ok(record(g, rule, lines.push("v != 0").push("A v - lambda v = 0"), []))
     }
     return Ok(rejected(g, rule, lines.push("v = 0 or A v != lambda v")))
+  }
+  if rule == "rational_calculus" && (g.kind == "derivative" || g.kind == "primitive") && g.variable != "" && g.given == Given.Real {
+    return rational_rule(g)
   }
   if rule == "smooth" {
     if g.given != Given.Real || !["eq", "primitive", "derivative"].contains(g.kind) || g.variable == "" {
@@ -632,7 +663,7 @@ pub fn apply_rule(g: Goal, rule: String, points: Array[String]) -> Result[Proof,
 }
 
 pub fn verify(g: Goal, p: Proof) -> Status {
-  if p.version != 2 || !["eigenpair", "smooth", "sat", "implies", "regions", "logic", "order", "identity", "trig", "absolute", "poly", "fraction", "positive", "witness", "induction", "derivative", "primitive", "division", "definite", "complex", "ode"].contains(p.rule) {
+  if p.version != 2 || !["rational_calculus", "piecewise", "using", "eigenpair", "smooth", "sat", "implies", "regions", "logic", "order", "identity", "trig", "absolute", "poly", "fraction", "positive", "witness", "induction", "derivative", "primitive", "division", "definite", "complex", "ode"].contains(p.rule) {
     return Unsupported
   }
   if validate(g.given).is_err() || p.target != target(g) {
@@ -745,4 +776,166 @@ fn smooth_rule(g: Goal) -> Result[Proof, String] {
     }
   }
   Err("inconclusive smooth identity")
+}
+
+pub fn replace_term(e: Expr, a: Expr, b: Expr) -> Expr {
+  if e == a {
+    return b
+  }
+  match e {
+    Expr.Sum(u, v) => Expr.Sum(replace_term(u, a, b), replace_term(v, a, b)),
+    Expr.Mul(u, v) => Expr.Mul(replace_term(u, a, b), replace_term(v, a, b)),
+    Expr.Div(u, v) => Expr.Div(replace_term(u, a, b), replace_term(v, a, b)),
+    Expr.Pow(u, k) => Expr.Pow(replace_term(u, a, b), k),
+    Expr.Call(f, u) => Expr.Call(f, replace_term(u, a, b)),
+    _ => e,
+  }
+}
+
+// Domain inclusion suffices. If an implication cannot be established, skip it.
+pub fn entails_context(actual: Given, required: Given) -> Bool {
+  if validate(actual).is_err() || validate(required).is_err() {
+    return false
+  }
+  for x in context.names(required) {
+    let a = domain(actual, x)
+    let b = domain(required, x)
+    if (b.integral && !a.integral) || (b.rational && !a.rational) {
+      return false
+    }
+    if let Some(t) = b.lo { if a.lo.unwrap_or(t - q(1)) < t {
+      return false
+    }
+    }
+    if let Some(t) = b.hi { if a.hi.unwrap_or(t + q(1)) > t {
+      return false
+    }
+    }
+    for c in b.excluded { if accepts(a, c) {
+      return false
+    }
+    }
+  }
+  true
+}
+pub fn checked_facts(g: Goal) -> Result[Bool, String] {
+  if g.facts.len() > 16 {
+    return Err("lemma budget")
+  }
+  let mut names: Array[String] = []
+  for f in g.facts {
+    if f.name.trim() == "" || names.contains(f.name) {
+      return Err("ambiguous lemma")
+    }
+    names = names.push(f.name)
+    let goal = Goal { kind: "eq", lhs: f.lhs, rhs: f.rhs, given: f.given, .. }
+    if f.proof.rule == "using" || f.proof.verdict != Verdict.Proved || verify(goal, f.proof) != Status.Valid {
+      return Err("invalid lemma proof")
+    }
+  }
+  Ok(true)
+}
+pub fn closure(g: Goal, v: Expr, rule: String) -> Result[Proof, String] {
+  if !["identity", "trig", "poly", "fraction", "absolute", "smooth"].contains(rule) {
+    return Err("invalid closure rule")
+  }
+  let goal = Goal { kind: "eq", lhs: v, rhs: g.rhs, given: g.given, .. }
+  let p = apply_rule(goal, rule, [])?
+  if p.verdict != Verdict.Proved {
+    return Err("undischarged obligation")
+  }
+  Ok(p)
+}
+fn replay_lemmas(g: Goal, path: Array[String]) -> Result[Proof, String] {
+  let _ = checked_facts(g)?
+  if path.is_empty() || path.len() > 9 {
+    return Err("rewrite path budget")
+  }
+  let mut lines = [show(g.lhs)]
+  let mut term = g.lhs
+  for i in 0..<(path.len() - 1) {
+    let j = path[i].to_int().ok_or("invalid lemma index")?
+    if !linear_bounds.valid_split(j, g.facts.len()) || j.to_string() != path[i] {
+      return Err("invalid lemma reference")
+    }
+    let f = g.facts[j]
+    if !entails_context(g.given, f.given) {
+      return Err("missing lemma assumptions")
+    }
+    let next = replace_term(term, f.lhs, f.rhs)
+    if term == next {
+      return Err("no matching occurrence")
+    }
+    if tree(next).len() > 16384 {
+      return Err("rewrite size budget")
+    }
+    lines = lines.push(f.name + " => " + show(next))
+    term = next
+  }
+  let rule = path[path.len() - 1]
+  let p = closure(g, term, rule)?
+  let result = record(g, "using", lines.push("close: " + rule).concat(p.steps), [])
+  Ok(Proof { points: path, ..result })
+}
+
+// Return an unreduced quotient for the derivative. Accumulate denominator
+// factors even if a term cancels, to retain the domain of the source.
+fn rational_slope(e: Expr, x: String) -> Result[(Expr, Expr), String] {
+  match e {
+    Expr.Call("atan", u) => Ok((partial(u, x)?, add(int(1), expr.pow(u, 2)))),
+    Expr.Call("ln", Expr.Call("abs", u)) => Ok((partial(u, x)?, u)),
+    Expr.Call("ln", u) => {
+      if order.ask(u, ">", int(0), x, Given.Real)? != order.Truth.Always {
+        return Err("logarithm needs positive argument")
+      }
+      Ok((partial(u, x)?, u))
+    },
+    Expr.Sum(a, b) => {
+      let (u, v) = rational_slope(a, x)?
+      let (r, s) = rational_slope(b, x)?
+      Ok((add(mul(u, s), mul(r, v)), mul(v, s)))
+    },
+    Expr.Mul(Expr.Num(t), u) => {
+      let (a, b) = rational_slope(u, x)?
+      Ok((mul(Expr.Num(t), a), b))
+    },
+    Expr.Div(u, Expr.Num(t)) if t != q(0) => {
+      let (a, b) = rational_slope(u, x)?
+      Ok((a, mul(Expr.Num(t), b)))
+    },
+    _ => {
+      let (a, b) = poly.fraction(e)
+      let num = sub(mul(partial(a, x)?, b), mul(a, partial(b, x)?))
+      Ok((num, expr.pow(b, 2)))
+    },
+  }
+}
+fn rational_rule(g: Goal) -> Result[Proof, String] {
+  let x = g.variable
+  let source = if g.kind == "primitive" { g.rhs } else { g.lhs }
+  let expected = if g.kind == "primitive" { g.lhs } else { g.rhs }
+  if poly.poly(source).is_ok() && poly.poly(expected).is_ok() {
+    return Err("use polynomial certificate")
+  }
+  let (a, b) = rational_slope(source, x)?
+  let (u, v) = poly.fraction(expected)
+  let mut needs: Array[String] = []
+  for t in [a, b, u, v] {
+    let _ = poly.coefficients(t, x)?
+  }
+  for d in [b, v] {
+    let s = order.ask(d, "!=", int(0), x, Given.Real)?
+    if s == order.Truth.Never || s == order.Truth.Undefined {
+      return Err("invalid denominator")
+    }
+    if s != order.Truth.Always && !needs.contains(show(d)) { needs = needs.push(show(d)) }
+  }
+  let residual = poly.expand(sub(mul(a, v), mul(u, b)))?
+  let lines = ["d/d" + x + " (" + show(source) + ") = " + show(expr.div(poly.expand(a)?, poly.expand(b)?)), "cleared difference = " + show(residual)]
+  if residual != int(0) {
+    return Ok(rejected(g, "rational_calculus", lines))
+  }
+  let mut steps = lines
+  for d in needs { steps = steps.push("requires " + d + " != 0") }
+  Ok(record(g, "rational_calculus", steps, needs))
 }

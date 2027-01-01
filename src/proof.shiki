@@ -3,7 +3,8 @@ import ode.{IVP}
 import std.exact.{Rational}
 import expr.{Expr, q, int, sub, subs, symbol}
 import context.{Given, validate, domain, sample, accepts}
-import evidence.{Verdict, Goal, Proof, Status, apply_rule, unknown, symbols, verify}
+import evidence
+import evidence.{replace_term, Fact, Verdict, Goal, Proof, Status, apply_rule, unknown, symbols, verify}
 
 fn witnesses(g: Goal, budget: Int) -> Proof {
   let xs = symbols(g)
@@ -47,15 +48,19 @@ pub fn prove(g: Goal, budget: Int) -> Result[Proof, String] {
   if budget < 0 || budget > 4096 {
     return Err("invalid search budget")
   }
+  if g.kind == "using" {
+    return auto(g, budget)
+  }
   let rules = match g.kind {
+    "piecewise" => ["piecewise"],
     "eq" => ["identity", "trig", "poly", "fraction", "absolute", "smooth"],
     "logic" => ["logic"],
     "order" => ["regions"],
     "implies" => ["implies"],
     "ge" => ["positive", "regions"],
     "sum" => ["induction"],
-    "derivative" => ["derivative", "smooth"],
-    "primitive" => ["primitive", "smooth"],
+    "derivative" => ["derivative", "smooth", "rational_calculus"],
+    "primitive" => ["primitive", "smooth", "rational_calculus"],
     "division" => ["division"],
     "definite" => ["definite"],
     "complex" => ["complex"],
@@ -158,19 +163,6 @@ pub fn register_lemma(book: Array[Lemma], name: String, goal: Goal, proof: Proof
   }
   Ok(book.push(item))
 }
-fn replace_term(e: Expr, a: Expr, b: Expr) -> Expr {
-  if e == a {
-    return b
-  }
-  match e {
-    Expr.Sum(u, v) => Expr.Sum(replace_term(u, a, b), replace_term(v, a, b)),
-    Expr.Mul(u, v) => Expr.Mul(replace_term(u, a, b), replace_term(v, a, b)),
-    Expr.Div(u, v) => Expr.Div(replace_term(u, a, b), replace_term(v, a, b)),
-    Expr.Pow(u, k) => Expr.Pow(replace_term(u, a, b), k),
-    Expr.Call(f, u) => Expr.Call(f, replace_term(u, a, b)),
-    _ => e,
-  }
-}
 pub fn rewrite_lemma(book: Array[Lemma], name: String, e: Expr, given: Given, reverse: Bool) -> Result[Expr, String] {
   let mut found: Option[Lemma] = None
   for item in book {
@@ -182,7 +174,7 @@ pub fn rewrite_lemma(book: Array[Lemma], name: String, e: Expr, given: Given, re
     }
   }
   let item = found.ok_or("unknown lemma")?
-  if item.goal.given != given || !valid_lemma(item) {
+  if !evidence.entails_context(given, item.goal.given) || !valid_lemma(item) {
     return Err("invalid lemma or assumptions")
   }
   let g = item.goal
@@ -226,4 +218,58 @@ pub fn eigenpair_goal(a: Array[Array[Expr]], lambda: Expr, v: Array[Expr]) -> Go
 }
 pub fn prove_eigenpair(a: Array[Array[Expr]], lambda: Expr, v: Array[Expr]) -> Proof {
   attempt(eigenpair_goal(a, lambda, v))
+}
+
+pub fn piece_goal(text: String, rhs: Expr, x: String, h: Given) -> Goal {
+  Goal { kind: "piecewise", lhs: int(0), rhs, variable: x, given: h, proposition: Some((text, "")), .. }
+}
+pub fn prove_piecewise(text: String, rhs: Expr, x: String, h: Given) -> Proof {
+  attempt(piece_goal(text, rhs, x, h))
+}
+pub fn using_goal(book: Array[Lemma], lhs: Expr, rhs: Expr, given: Given) -> Result[Goal, String] {
+  let mut facts: Array[Fact] = []
+  if book.len() > 16 {
+    return Err("lemma budget")
+  }
+  for item in book {
+    if !valid_lemma(item) {
+      return Err("expected a verified equality")
+    }
+    facts = facts.push(Fact { name: item.name, lhs: item.goal.lhs, rhs: item.goal.rhs, given: item.goal.given, proof: item.proof })
+  }
+  let g = Goal { kind: "using", lhs, rhs, given, facts, .. }
+  let _ = evidence.checked_facts(g)?
+  Ok(g)
+}
+// Breadth-first forward rewriting. Replay consumes only the chosen path.
+fn auto(g: Goal, budget: Int) -> Result[Proof, String] {
+  let _ = evidence.checked_facts(g)?
+  let mut terms = [g.lhs]
+  let mut paths: Array[Array[String]] = [[]]
+  let mut i = 0
+  let limit = budget.min(128)
+  while i < terms.len() && i < limit {
+    let t = terms[i]
+    let path = paths[i]
+    i += 1
+    for rule in ["identity", "trig", "poly", "fraction", "absolute", "smooth"] {
+      if evidence.closure(g, t, rule).is_ok() {
+        return apply_rule(g, "using", path.push(rule))
+      }
+    }
+    if path.len() >= 8 { continue }
+    for j in 0..<g.facts.len() {
+      if terms.len() >= limit { break }
+      let f = g.facts[j]
+      if !evidence.entails_context(g.given, f.given) { continue }
+      let next = replace_term(t, f.lhs, f.rhs)
+      if terms.contains(next) || evidence.target(Goal { kind: "eq", lhs: next, rhs: int(0), .. }).len() > 16384 { continue }
+      terms = terms.push(next)
+      paths = paths.push(path.push(j.to_string()))
+    }
+  }
+  Ok(unknown(g, "no closure within lemma search budget"))
+}
+pub fn prove_using(book: Array[Lemma], a: Expr, b: Expr, h: Given) -> Result[Proof, String] {
+  prove(using_goal(book, a, b, h)?, 128)
 }

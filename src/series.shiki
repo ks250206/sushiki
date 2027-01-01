@@ -1,3 +1,4 @@
+import poly
 import expr
 // Truncated power series over Q. Coefficients are normalized by k!.
 // Analytic composition uses y'=u'y, s'=u'c, c'=-u's and (log u)'=u'/u.
@@ -53,7 +54,17 @@ fn compose(f: String, u: Array[Rational], n: Int) -> Result[Array[Rational], Str
     v[0] = q(0)
     return Ok(v)
   }
-  if u[0] != q(0) || !["sin", "cos", "exp", "tan"].contains(f) {
+  if f == "atan" && u[0] == q(0) {
+    let mut v = vector(q(0), n)
+    let mut den = product(u, u)
+    den[0] = den[0] + q(1)
+    for k in 1..<(n + 1) { v[k - 1] = q(k) * u[k] }
+    let d = quotient(v, den)?
+    for k in 1..<(n + 1) { v[k] = d[k - 1] / q(k) }
+    v[0] = q(0)
+    return Ok(v)
+  }
+  if u[0] != q(0) || !["sin", "cos", "exp", "tan", "sinh", "cosh"].contains(f) {
     return Err("unsupported series center")
   }
   let mut a = vector(q(0), n)
@@ -65,7 +76,7 @@ fn compose(f: String, u: Array[Rational], n: Int) -> Result[Array[Rational], Str
       if u[j] == q(0) { continue }
       let coeff = q(j) * u[j]
       s = s + coeff * b[k - j]
-      c = c - coeff * a[k - j]
+      c = if f == "sinh" || f == "cosh" { c + coeff * a[k - j] } else { c - coeff * a[k - j] }
     }
     a[k] = s / q(k)
     b[k] = if f == "exp" { a[k] } else { c / q(k) }
@@ -73,7 +84,7 @@ fn compose(f: String, u: Array[Rational], n: Int) -> Result[Array[Rational], Str
   if f == "tan" {
     return quotient(a, b)
   }
-  if f == "sin" { Ok(a) } else { Ok(b) }
+  if f == "sin" || f == "sinh" { Ok(a) } else { Ok(b) }
 }
 pub fn jet(e: Expr, x: String, center: Int, n: Int) -> Result[Array[Rational], String] {
   if n < 0 || n > 64 {
@@ -120,4 +131,54 @@ pub fn series(e: Expr, x: String, center: Int, n: Int) -> Result[Series, String]
   let t = sub(symbol(x), int(center))
   for k in 0..<v.len() { out = add(out, mul(Expr.Num(v[k]), pow(t, k))) }
   Ok(Series { value: simplify(out), center, remainder_order: n + 1 })
+}
+
+// Coefficients start at first_power and end just before remainder_order.
+// Expansions are local on a punctured neighborhood, including removable holes.
+pub struct Laurent {
+  pub center: Rational,
+  pub first_power: Int,
+  pub coefficients: Array[Rational],
+  pub remainder_order: Int,
+  pub value: Expr,
+}
+pub fn laurent(e: Expr, x: String, center: Rational, n: Int) -> Result[Laurent, String] {
+  if n < 0 || n > 64 || x == "" {
+    return Err("series order budget")
+  }
+  let shifted = expr.subs(e, x, add(symbol(x), Expr.Num(center)))
+  let (a, b) = poly.fraction(shifted)
+  let mut k = 0
+  for order in [0, 4, 16, 64] {
+    let t = jet(b, x, 0, order)?
+    while k < t.len() && t[k] == q(0) { k += 1 }
+    if k < t.len() { break }
+  }
+  // Dividing by t^k loses k orders. Inverting the remaining unit needs
+  // its coefficients through n+k, hence the original denominator to n+2k.
+  if n + 2 * k > 64 {
+    return Err("Laurent precision budget")
+  }
+  let num = jet(a, x, 0, n + k)?
+  let den = jet(b, x, 0, n + 2 * k)?
+  let mut unit: Array[Rational] = []
+  for i in k..<den.len() { unit = unit.push(den[i]) }
+  let raw = quotient(num, unit)?
+  let mut start = 0
+  while start < raw.len() && raw[start] == q(0) { start += 1 }
+  let mut terms: Array[Rational] = []
+  let mut out = int(0)
+  let base = sub(symbol(x), Expr.Num(center))
+  for i in start..<raw.len() {
+    terms = terms.push(raw[i])
+    if raw[i] != q(0) { out = add(out, mul(Expr.Num(raw[i]), pow(base, i - k))) }
+  }
+  Ok(Laurent { center, first_power: start - k, coefficients: terms, remainder_order: n + 1, value: out })
+}
+pub fn series_at(e: Expr, x: String, center: Rational, n: Int) -> Result[Laurent, String] {
+  let s = laurent(e, x, center, n)?
+  if s.first_power < 0 {
+    return Err("pole: use laurent")
+  }
+  Ok(s)
 }

@@ -1,3 +1,6 @@
+import expr
+import sets
+import order
 import expr.{erf, sinh, cosh}
 import poly
 import series
@@ -27,7 +30,7 @@ fn derivative(e: Expr, x: String) -> Result[Expr, String] {
     Expr.Call(f, a) => {
       let d = match f {
         "sin" => cos(a), "cos" => neg(sin(a)), "tan" => div(int(1), pow(cos(a), 2)),
-        "ln" => div(int(1), a), "exp" => exp(a), "sqrt" => div(int(1), mul(int(2), sqrt(a))),
+        "atan" => div(int(1), add(int(1), pow(a, 2))), "ln" => div(int(1), a), "exp" => exp(a), "sqrt" => div(int(1), mul(int(2), sqrt(a))),
         "sinh" => cosh(a), "cosh" => sinh(a),
         "erf" => div(mul(int(2), exp(neg(pow(a, 2)))), sqrt(call("pi", int(0)))),
         "erfc" => div(mul(int(-2), exp(neg(pow(a, 2)))), sqrt(call("pi", int(0)))),
@@ -109,6 +112,26 @@ fn primitive(e: Expr, x: String) -> Result[Expr, String] {
       let k = ratio_to_derivative(a, b, x)?
       Ok(mul(k, call("ln", call("abs", b))))
     },
+    Expr.Mul(Expr.Call("exp", a), Expr.Call(f, b)) if f == "sin" || f == "cos" => exponential_wave(a, f, b, x),
+    Expr.Mul(Expr.Call(f, b), Expr.Call("exp", a)) if f == "sin" || f == "cos" => exponential_wave(a, f, b, x),
+    Expr.Pow(Expr.Call(f, a), 2) if f == "sin" || f == "cos" => {
+      let c = coefficients(a, x)?
+      if c.len() != 2 {
+        return Err("expected affine phase")
+      }
+      let scale = if f == "sin" { -q(4) * c[1] } else { q(4) * c[1] }
+      Ok(add(mul(Expr.Num(q(1) / q(2)), v), div(sin(mul(int(2), a)), Expr.Num(scale))))
+    },
+    Expr.Pow(a, n) if n < 0 && n >= -64 && a != v => {
+      let c = coefficients(a, x)?
+      if c.len() != 2 {
+        return Err("expected affine power")
+      }
+      if n == -1 {
+        return Ok(div(call("ln", call("abs", a)), Expr.Num(c[1])))
+      }
+      Ok(div(pow(a, n + 1), Expr.Num(c[1] * q(n + 1))))
+    },
     Expr.Mul(a, Expr.Call(f, b)) => composed(a, f, b, x),
     Expr.Mul(Expr.Call(f, b), a) => composed(a, f, b, x),
     Expr.Var(_) => Ok(div(pow(v, 2), int(2))),
@@ -133,6 +156,9 @@ fn primitive(e: Expr, x: String) -> Result[Expr, String] {
         return Err("expected linear argument")
       }
       let numerator = match f {
+        "ln" => sub(mul(a, call("ln", a)), a),
+        "atan" => sub(mul(a, expr.atan(a)), div(call("ln", add(int(1), pow(a, 2))), int(2))),
+        "abs" => div(mul(a, call("abs", a)), int(2)),
         "sin" => neg(cos(a)), "cos" => sin(a), "exp" => exp(a),
         "sinh" => cosh(a), "cosh" => sinh(a),
         "erf" => add(mul(a, erf(a)), div(exp(neg(pow(a, 2))), sqrt(call("pi", int(0))))),
@@ -174,6 +200,14 @@ pub fn integrate(e: Expr, x: String) -> Result[Expr, String] {
   let p = simplify(e)
   if let Ok(v) = primitive(p, x) {
     return Ok(simplify(v))
+  }
+  if let Ok(value) = rational_integral(p, x) {
+    return Ok(simplify(value))
+  }
+  // Different summands can need different methods, for example
+  // a rational function with an irreducible quadratic and a sine.
+  if let Expr.Sum(a, b) = p {
+    return Ok(simplify(add(integrate(a, x)?, integrate(b, x)?)))
   }
   if let Ok(r) = poly.apart(p, x) {
     if r.value != p {
@@ -226,6 +260,49 @@ fn infinity(s: Rational, odd: Bool, left: Bool) -> Limit {
   if (s > q(0)) != (left && odd) { PlusInfinity } else { MinusInfinity }
 }
 pub fn limit_infinity(e: Expr, x: String, negative: Bool) -> Result[Limit, String] {
+  if let Expr.Sum(a, b) = e {
+    for (u, v) in [(a, b), (b, a)] {
+      if let Expr.Call("sqrt", r) = u {
+        let rad = coefficients(r, x)?
+        let line = coefficients(v, x)?
+        if rad.len() == 3 && rad[2] > q(0) && line.len() <= 2 {
+          let slope = if line.len() == 2 { line[1] } else { q(0) }
+          let t = if negative { -slope } else { slope }
+          if t >= q(0) || t * t < rad[2] {
+            return Ok(PlusInfinity)
+          }
+          if t * t > rad[2] {
+            return Ok(MinusInfinity)
+          }
+          let offset = rad[1] / (q(2) * slope)
+          return Ok(Finite(Expr.Num(line[0] - offset)))
+        }
+      }
+    }
+  }
+  if let Expr.Div(a, Expr.Call("exp", u)) = e {
+    let p = coefficients(a, x)?
+    let d = coefficients(u, x)?
+    if d.len() > 1 {
+      if p == [q(0)] || limit_infinity(exp(u), x, negative)? == PlusInfinity {
+        return Ok(Finite(int(0)))
+      }
+      return Ok(infinity(p[p.len() - 1], (p.len() - 1) % 2 == 1, negative))
+    }
+  }
+  if let Expr.Div(Expr.Call("exp", u), b) = e {
+    let p = coefficients(b, x)?
+    let d = coefficients(u, x)?
+    if p == [q(0)] {
+      return Err("empty domain")
+    }
+    if d.len() > 1 {
+      if limit_infinity(exp(u), x, negative)? == Finite(int(0)) {
+        return Ok(Finite(int(0)))
+      }
+      return Ok(infinity(p[p.len() - 1], (p.len() - 1) % 2 == 1, negative))
+    }
+  }
   if let Expr.Call("exp", u) = e {
     let c = coefficients(u, x)?
     if c.len() == 1 {
@@ -407,4 +484,83 @@ fn growth(e: Expr, t: String) -> Result[Rational, String] {
 }
 pub fn laplace_with_domain(e: Expr, t: String, s: String) -> Result[Transform, String] {
   Ok(Transform { value: laplace(e, t, s)?, abscissa: growth(e, t)? })
+}
+
+fn exponential_wave(a: Expr, f: String, b: Expr, x: String) -> Result[Expr, String] {
+  let p = coefficients(a, x)?
+  let t = coefficients(b, x)?
+  if p.len() != 2 || t.len() != 2 {
+    return Err("expected affine exponents")
+  }
+  let u = Expr.Num(p[1])
+  let v = Expr.Num(t[1])
+  let w = if f == "sin" { sub(mul(u, sin(b)), mul(v, cos(b))) } else { add(mul(u, cos(b)), mul(v, sin(b))) }
+  Ok(div(mul(exp(a), w), Expr.Num(p[1] * p[1] + t[1] * t[1])))
+}
+// Remove one pole at a time. For D=(x-r)^m Q the leading coefficient
+// of the principal part of P/D at r is P(r)/Q(r).
+fn rational_integral(e: Expr, x: String) -> Result[Expr, String] {
+  let (a, b) = poly.fraction(e)
+  let mut d = coefficients(b, x)?
+  let n = coefficients(a, x)?
+  if d == [q(0)] || d.len() > 33 || n.len() > 129 {
+    return Err("rational integral budget or empty domain")
+  }
+  let (whole, rem) = poly.divide(n, d)
+  let mut p = rem
+  let mut out = primitive(poly.from_coeff(whole, x), x)?
+  while d.len() > 1 && p != [q(0)] {
+    let root = if d.len() == 2 { Some(-d[0] / d[1]) } else { poly.rational_root(d) }
+    if let Some(r) = root {
+      let mut rest = d
+      let factor = [-r, q(1)]
+      while rest.len() > 1 && poly.evaluate(rest, r) == q(0) { rest = poly.divide(rest, factor).0 }
+      let m = d.len() - rest.len()
+      let c = poly.evaluate(p, r) / poly.evaluate(rest, r)
+      let t = sub(symbol(x), Expr.Num(r))
+      if c != q(0) {
+        let term = if m == 1 { call("ln", call("abs", t)) } else { div(pow(t, 1 - m), int(1 - m)) }
+        out = add(out, mul(Expr.Num(c), term))
+      }
+      while p.len() < rest.len() { p = p.push(q(0)) }
+      for i in 0..<rest.len() { p[i] = p[i] - c * rest[i] }
+      p = poly.divide(poly.trim(p), factor).0
+      d = poly.divide(d, factor).0
+      continue
+    }
+    if d.len() != 3 {
+      return Err("unresolved denominator")
+    }
+    let h = d[1] / (q(2) * d[2])
+    let k = d[0] / d[2] - h * h
+    let t = add(symbol(x), Expr.Num(h))
+    let slope = if p.len() == 2 { p[1] } else { q(0) }
+    let c = slope / (q(2) * d[2])
+    let v = (p[0] - slope * h) / d[2]
+    if c != q(0) { out = add(out, mul(Expr.Num(c), call("ln", call("abs", poly.from_coeff(d, x))))) }
+    if v != q(0) {
+      let s = sqrt(Expr.Num(k.abs()))
+      let term = if k > q(0) { div(expr.atan(div(t, s)), s) }
+      else if k == q(0) { div(int(-1), t) }
+      else { div(call("ln", call("abs", div(sub(t, s), add(t, s)))), mul(int(2), s)) }
+      out = add(out, mul(Expr.Num(v), term))
+    }
+    break
+  }
+  Ok(out)
+}
+pub struct Antiderivative { pub value: Expr, pub domain: sets.RealSet }
+pub fn integrate_domain(e: Expr, x: String) -> Result[Antiderivative, String] {
+  let (a, b) = poly.fraction(e)
+  let _ = coefficients(a, x)?
+  let _ = coefficients(b, x)?
+  let region = order.solve_inequality(b, "!=", int(0), x)?
+  if region.spans.is_empty() {
+    return Err("empty domain")
+  }
+  Ok(Antiderivative { value: integrate(e, x)?, domain: region })
+}
+
+pub fn limit_at(e: Expr, x: String, point: Rational, left: Bool) -> Result[Limit, String] {
+  limit_side(subs(e, x, add(symbol(x), Expr.Num(point))), x, 0, left)
 }

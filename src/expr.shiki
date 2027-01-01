@@ -25,7 +25,7 @@ pub fn total(e: Expr) -> Bool {
     Div(a, Num(b)) => b != q(0) && total(a),
     Pow(a, n) => n >= 0 && total(a),
     Call("sqrt", Num(c)) => c >= q(0),
-    Call(f, a) => ["exp", "sin", "cos", "sinh", "cosh", "erf", "erfc", "abs", "pi", "e"].contains(f) && total(a),
+    Call(f, a) => ["atan", "exp", "sin", "cos", "sinh", "cosh", "erf", "erfc", "abs", "pi", "e"].contains(f) && total(a),
     _ => false,
   }
 }
@@ -115,7 +115,7 @@ pub fn sinh(a: Expr) -> Expr { call("sinh", a) }
 pub fn cosh(a: Expr) -> Expr { call("cosh", a) }
 pub fn call(f: String, a: Expr) -> Expr {
   if a == int(0) {
-    if ["sin", "tan", "sqrt", "abs", "sinh", "erf"].contains(f) {
+    if ["atan", "sin", "tan", "sqrt", "abs", "sinh", "erf"].contains(f) {
       return int(0)
     }
     if ["cos", "exp", "cosh", "erfc"].contains(f) {
@@ -144,6 +144,7 @@ pub fn call(f: String, a: Expr) -> Expr {
   }
   Call(f, a)
 }
+pub fn atan(a: Expr) -> Expr { call("atan", a) }
 pub fn sin(a: Expr) -> Expr { call("sin", a) }
 pub fn cos(a: Expr) -> Expr { call("cos", a) }
 pub fn exp(a: Expr) -> Expr { call("exp", a) }
@@ -194,7 +195,7 @@ pub fn evalf(e: Expr, x: String, t: F64) -> Result[F64, String] {
       match f {
         "pi" => Ok(math.pi()), "e" => Ok(math.e()),
         "sin" => finite(z.sin()), "cos" => finite(z.cos()),
-        "tan" => finite(z.tan()), "exp" => finite(z.exp()),
+        "atan" => finite(z.atan()), "tan" => finite(z.tan()), "exp" => finite(z.exp()),
         "ln" => finite(z.ln()), "sqrt" => finite(z.sqrt()),
         "gamma" => finite(math.gamma(z)?),
         "erf" => finite(math.erf(z)), "erfc" => finite(math.erfc(z)),

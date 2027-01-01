@@ -1,0 +1,118 @@
+[
+  {
+    "inputs": [
+      "derivative",
+      "sin(x^2)",
+      "2*x*cos(x^2)",
+      "real"
+    ],
+    "proof": {
+      "conditions": [],
+      "names": [],
+      "points": [],
+      "refs": [
+        -1,
+        0
+      ],
+      "rule": "smooth",
+      "steps": [
+        "d/dx (sin(x^2)) = cos(x^2)*2*x",
+        "smooth polynomial residual = 0"
+      ],
+      "target": "10:derivative1:x1:1F3:sin^1:2V1:x**N1:2V1:xF3:cos^1:2V1:x",
+      "values": [],
+      "verdict": {
+        "Proved": []
+      },
+      "version": 2
+    }
+  },
+  {
+    "inputs": [
+      "eigenpair",
+      "0,2;1,0",
+      "sqrt(2);sqrt(2),1",
+      "real"
+    ],
+    "proof": {
+      "conditions": [],
+      "names": [],
+      "points": [],
+      "refs": [
+        -1,
+        0,
+        1,
+        2
+      ],
+      "rule": "eigenpair",
+      "steps": [
+        "lambda = sqrt(2)",
+        "dimension = 2",
+        "v != 0",
+        "A v - lambda v = 0"
+      ],
+      "target": "9:eigenpair1:n1:1F4:sqrtN1:2N1:01:21:2N1:0N1:21:2N1:1N1:01:2F4:sqrtN1:2N1:1",
+      "values": [],
+      "verdict": {
+        "Proved": []
+      },
+      "version": 2
+    }
+  },
+  {
+    "inputs": [
+      "primitive",
+      "cos(x)",
+      "sin(x)",
+      "real"
+    ],
+    "proof": {
+      "conditions": [],
+      "names": [],
+      "points": [],
+      "refs": [
+        -1,
+        0
+      ],
+      "rule": "smooth",
+      "steps": [
+        "d/dx (sin(x)) = cos(x)",
+        "smooth polynomial residual = 0"
+      ],
+      "target": "9:primitive1:x1:1F3:cosV1:xF3:sinV1:x",
+      "values": [],
+      "verdict": {
+        "Proved": []
+      },
+      "version": 2
+    }
+  },
+  {
+    "inputs": [
+      "derivative",
+      "sin(x)",
+      "sin(x)",
+      "real"
+    ],
+    "proof": {
+      "conditions": [],
+      "names": [],
+      "points": [],
+      "refs": [
+        -1,
+        0
+      ],
+      "rule": "smooth",
+      "steps": [
+        "d/dx (sin(x)) = cos(x)",
+        "residual at origin = 1"
+      ],
+      "target": "10:derivative1:x1:1F3:sinV1:xF3:sinV1:x",
+      "values": [],
+      "verdict": {
+        "Disproved": []
+      },
+      "version": 2
+    }
+  }
+]
