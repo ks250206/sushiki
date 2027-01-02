@@ -32,8 +32,6 @@ if __name__ == '__main__':
         for target, suffix in [('js', '.mjs'), ('native', ''), ('wasm', '.wasm')]:
             path = Path(work).resolve() / ('demo' + suffix)
             cmd = ['shiki', 'build', sample, '--target', target, '-o', str(path)]
-            if target == 'js':
-                cmd.extend(['--frontend', 'stage0'])
             sp.run(cmd, check=True)
             if target == 'wasm':
                 result = run_wasi(path)

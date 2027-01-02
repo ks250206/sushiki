@@ -4,7 +4,7 @@ Shiki で書いた記号計算ライブラリです。有理数のまま式を�
 
 ## 使ってみる
 
-[Shiki 0.14.3](https://github.com/ks250206/shiki-lang/releases/tag/v0.14.3) をインストールし、このリポジトリで次のコマンドを実行してください。
+[Shiki 0.15.2](https://github.com/ks250206/shiki-lang/releases/tag/v0.15.2) をインストールし、このリポジトリで次のコマンドを実行してください。
 
 ```sh
 shiki run examples/guide
@@ -180,7 +180,7 @@ assert s.prove_definite(f,"x",0,2,value).verdict == s.Verdict.Proved
 
 ## 検証
 
-Linux x86_64、Shiki 0.14.3、C コンパイラ、Python 3、Node.js 24、npm、Git を用意します。
+Linux x86_64、Shiki 0.15.2、C コンパイラ、Python 3、Node.js 24、npm、Git を用意します。
 
 ```sh
 python3 -m pip install sympy==1.14.0 z3-solver==4.15.4.0 wasmtime==51.0.0
